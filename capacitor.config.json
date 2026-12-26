@@ -1,0 +1,9 @@
+{
+  "appId": "ch.sandro.apexdrive",
+  "appName": "Apex Drive",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

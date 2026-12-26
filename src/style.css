@@ -1,0 +1,48 @@
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #05070a; }
+#app, canvas { display: block; width: 100%; height: 100%; }
+body { font-family: "Helvetica Neue", Arial, sans-serif; color: #f2f4f7; user-select: none; -webkit-user-select: none; }
+#hud { position: fixed; inset: 0; pointer-events: none; font-variant-numeric: tabular-nums; }
+.hud-scale { position: absolute; inset: 0; transform-origin: bottom right; }
+#cluster { position: absolute; right: 1.6vmin; bottom: 1.4vmin; width: 24vmin; height: 21vmin; opacity: 0.88; }
+#tacho { position: absolute; right: 0; bottom: 0; width: 21vmin; height: 21vmin; }
+#speed { position: absolute; right: 5.6vmin; bottom: 6.6vmin; text-align: center; width: 9.8vmin; }
+#speed .num { font-size: 4.2vmin; font-weight: 700; letter-spacing: -0.05em; line-height: 1; text-shadow: 0 0.2vmin 1vmin rgba(0,0,0,0.8); }
+#speed .unit { font-size: 1.25vmin; letter-spacing: 0.25em; opacity: 0.8; }
+#gear { position: absolute; right: 8.6vmin; bottom: 3.0vmin; font-size: 2.2vmin; font-weight: 700; width: 3.6vmin; text-align: center; color: #ffd27a; }
+#vtec { position: absolute; right: 5.2vmin; bottom: 12.4vmin; width: 10.6vmin; text-align: center; font-size: 1.15vmin; letter-spacing: 0.22em; color: #8b93a0; transition: color 80ms; }
+#vtec.on { color: #ff4a32; text-shadow: 0 0 1.2vmin rgba(255,60,40,0.9); }
+#badges { position: absolute; right: 3vmin; bottom: 23vmin; font-size: 1.4vmin; text-align: right; }
+.badge { background: rgba(8,10,14,0.55); border: 1px solid rgba(255,255,255,0.14); padding: 0.5vmin 1.2vmin; border-radius: 0.6vmin; backdrop-filter: blur(4px); }
+#drift { color: #ffd27a; opacity: 0; letter-spacing: 0.15em; text-shadow: 0 0.2vmin 0.8vmin #000; }
+#drift.on { opacity: 1; }
+#lapTimer { position: absolute; left: 2.2vmin; top: 2.0vmin; font-size: 1.55vmin; letter-spacing: 0.12em; background: rgba(8,10,16,0.58); border: 1px solid rgba(255,255,255,0.14); padding: 0.7vmin 1.3vmin; border-radius: 0.7vmin; display: none; line-height: 1.45; }
+#lapTimer .best { color: #ffd27a; font-size: 1.35vmin; opacity: 0.9; }
+#arenaBadge { position: absolute; right: 2.2vmin; top: 2.0vmin; font-size: 1.50vmin; font-weight: 600; letter-spacing: 0.12em; color: #f4f7fc; background: rgba(8,10,16,0.62); border: 1px solid rgba(255,210,122,0.34); padding: 0.7vmin 1.35vmin; border-radius: 0.7vmin; display: none; }
+#telemetry { position: absolute; right: 2.4vmin; top: 2.4vmin; font-size: 1.6vmin; text-align: right; background: rgba(8,10,14,0.55); padding: 0.8vmin 1.2vmin; border-radius: 0.6vmin; display: none; white-space: pre; }
+#banner { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); font-size: 3vmin; letter-spacing: 0.3em; opacity: 0; transition: opacity 300ms; text-shadow: 0 0.2vmin 1.2vmin #000; white-space: nowrap; }
+#stagePill { position: absolute; right: 2.2vmin; top: 2.0vmin; font-size: 1.50vmin; font-weight: 600; letter-spacing: 0.12em; color: #f4f7fc; background: rgba(8,10,16,0.62); border: 1px solid rgba(255,210,122,0.36); padding: 0.7vmin 1.35vmin; border-radius: 0.7vmin; display: none; }
+#stageCountdown { position: absolute; left: 50%; top: 26%; transform: translate(-50%, -50%); font-size: 7.2vmin; font-weight: 800; letter-spacing: 0.16em; color: #ffd27a; text-shadow: 0 0.4vmin 2.2vmin rgba(0,0,0,0.85); display: none; }
+#stageCountdown.go { color: #54f58c; }
+#stageToast { position: absolute; right: 2.2vmin; top: 7.2vmin; font-size: 1.45vmin; font-weight: 600; letter-spacing: 0.14em; color: #ffd27a; background: rgba(8,12,18,0.68); border: 1px solid rgba(255,210,122,0.32); padding: 0.6vmin 1.2vmin; border-radius: 0.65vmin; opacity: 0; transition: opacity 220ms; }
+#stageFinish { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 58vmin; background: rgba(8,11,18,0.90); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,210,122,0.42); border-radius: 1.4vmin; padding: 2.6vmin 3.0vmin; display: none; font-size: 1.85vmin; box-shadow: 0 1.6vmin 4.8vmin rgba(0,0,0,0.7); }
+#stageFinish h1 { margin: 0 0 0.4vmin; font-size: 2.5vmin; letter-spacing: 0.22em; color: #ffd27a; }
+#stageFinish .sub { margin: 0 0 1.6vmin; font-size: 1.35vmin; letter-spacing: 0.14em; color: #9aa6ba; }
+#stageFinish .hint { margin-top: 1.4vmin; font-size: 1.4vmin; opacity: 0.78; letter-spacing: 0.06em; }
+#hud.menu-open #cluster, #hud.menu-open #badges, #hud.menu-open #lapTimer, #hud.menu-open #arenaBadge, #hud.menu-open #stagePill, #hud.menu-open #stageCountdown, #hud.menu-open #stageToast { opacity: 0; pointer-events: none; transition: opacity 220ms; }
+#gm, #startMenu { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 66vmin; background: rgba(8,11,18,0.88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.18); border-radius: 1.4vmin; padding: 2.4vmin 3.0vmin; display: none; font-size: 1.95vmin; box-shadow: 0 1.6vmin 4.8vmin rgba(0,0,0,0.65); }
+#startMenu { left: 4.2vmin; top: auto; bottom: 5.2vmin; transform: none; width: 54vmin; background: linear-gradient(155deg, rgba(8,12,22,0.84), rgba(10,14,24,0.72)); border: 1px solid rgba(255,210,122,0.28); }
+#startMenu .idx { font-style: normal; font-size: 1.35vmin; color: #ffd27a; opacity: 0.82; margin-left: 0.6vmin; }
+#gm h1, #startMenu h1 { margin: 0 0 0.6vmin; font-size: 2.65vmin; letter-spacing: 0.26em; font-weight: 700; color: #ffd27a; }
+#startMenu .sub { margin: 0 0 1.8vmin; font-size: 1.45vmin; letter-spacing: 0.16em; color: #9aa6ba; }
+.gm-row { display: flex; justify-content: space-between; align-items: center; padding: 0.95vmin 1.3vmin; border-radius: 0.7vmin; margin-bottom: 0.35vmin; }
+.gm-row.sel { background: rgba(255,210,122,0.18); outline: 1px solid rgba(255,210,122,0.68); }
+.gm-row .val { color: #e2e8f2; font-weight: 600; }
+.gm-row.cta { justify-content: center; margin-top: 1.2vmin; background: rgba(255,210,122,0.16); color: #ffd27a; font-weight: 700; letter-spacing: 0.24em; }
+.gm-row.cta.sel { background: rgba(255,210,122,0.34); color: #ffffff; }
+#gm .hint, #startMenu .hint { margin-top: 1.4vmin; font-size: 1.45vmin; opacity: 0.72; letter-spacing: 0.06em; }
+#loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 2.4vmin; letter-spacing: 0.3em; background: #05070a; z-index: 5; }
+
+#n2oBar { position: absolute; right: 2.4vmin; bottom: 0.15vmin; width: 16.2vmin; height: 0.42vmin; border-radius: 0.3vmin; background: rgba(8,16,24,0.62); border: 1px solid rgba(120,230,255,0.38); overflow: hidden; }
+#n2oFill { height: 100%; width: 100%; background: linear-gradient(90deg, #1aa7c8, #7af0ff); box-shadow: 0 0 0.6vmin rgba(90,230,255,0.75); }
+#n2oBar.firing #n2oFill { background: linear-gradient(90deg, #3ad4ff, #e8fdff); }
+#hud.menu-open #n2oBar { display: none !important; }
