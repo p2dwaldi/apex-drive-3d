@@ -700,6 +700,9 @@ async function boot() {
     getTelemetry: () => telemetry,
     setTelemetry: (v) => { telemetry = v; },
     onStartDrive: () => {
+      const sel = hud.getMenuLaunchSelection();
+      trackMode = sel.trackMode;
+      if (sel.worldIdx !== worldIdx) void switchWorld(sel.worldIdx, false);
       if (spring.mode === "Showcase") spring.setMode("Verfolger Nah");
       positionStartGate();
       if (isStageWorld(WORLD_IDS[worldIdx])) {

@@ -142,6 +142,7 @@ export class Hud {
     this.startOpen = true;
     this.startEl.style.display = "block";
     this.root.classList.add("menu-open");
+    this.syncMenuSelectionFromGame();
     this.renderStartMenu();
   }
 
@@ -156,44 +157,82 @@ export class Hud {
     else this.openStartMenu();
   }
 
+  /** Explicit menu selection so the label and the launched world cannot diverge. */
+  private menuWorldIdx: number | null = null;
+  private menuTrackMode: TrackMode | null = null;
+
+  private entriesFor(mode: TrackMode): StartMenuEntry[] {
+    const a = this.actions;
+    return mode === "endless" ? a.endlessEntries : mode === "circuit" ? a.circuitEntries : a.stageEntries;
+  }
+
+  private syncMenuSelectionFromGame() {
+    this.menuTrackMode = this.actions.getTrackMode();
+    const list = this.entriesFor(this.menuTrackMode);
+    const current = this.actions.getWorld();
+    if (list.some((e) => e.worldIdx === current)) this.menuWorldIdx = current;
+    else this.menuWorldIdx = list[0]?.worldIdx ?? current;
+  }
+
+  /** World + mode that LOSFAHREN must launch, even if the preview switch is still settling. */
+  getMenuLaunchSelection(): { worldIdx: number; trackMode: TrackMode } {
+    if (this.menuWorldIdx === null || this.menuTrackMode === null) this.syncMenuSelectionFromGame();
+    return { worldIdx: this.menuWorldIdx ?? this.actions.getWorld(), trackMode: this.menuTrackMode ?? this.actions.getTrackMode() };
+  }
+
   startNav(up: boolean, down: boolean, left: boolean, right: boolean, confirm: boolean, back: boolean) {
     if (!this.startOpen) return;
-    if (back) { this.closeStartMenu(); this.actions.onStartDrive(); return; }
+    if (this.menuWorldIdx === null || this.menuTrackMode === null) this.syncMenuSelectionFromGame();
+    if (back) {
+      this.closeStartMenu();
+      this.actions.onStartDrive();
+      return;
+    }
     const rowsCount = 4;
     if (up) this.startSel = (this.startSel + rowsCount - 1) % rowsCount;
     if (down) this.startSel = (this.startSel + 1) % rowsCount;
     const dir = (right ? 1 : 0) - (left ? 1 : 0);
     const a = this.actions;
-    const mode = a.getTrackMode();
     const modesOrder: TrackMode[] = ["endless", "circuit", "stage"];
-    const entriesFor = (m: TrackMode) =>
-      m === "endless" ? a.endlessEntries : m === "circuit" ? a.circuitEntries : a.stageEntries;
-    const list = entriesFor(mode);
 
-    if (this.startSel === 0 && (dir !== 0 || confirm)) {
-      const step = dir !== 0 ? dir : 1;
-      const curIdx = modesOrder.indexOf(mode);
-      const nextMode = modesOrder[(curIdx + step + modesOrder.length) % modesOrder.length];
-      a.setTrackMode(nextMode);
-      const nextList = entriesFor(nextMode);
-      if (nextList.length > 0 && !nextList.some((e) => e.worldIdx === a.getWorld())) {
-        a.setWorld(nextList[0].worldIdx);
-      }
-    } else if (this.startSel === 1 && (dir !== 0 || confirm)) {
-      const curPos = Math.max(0, list.findIndex((e) => e.worldIdx === a.getWorld()));
-      const step = dir !== 0 ? dir : 1;
-      const nextEntry = list[(curPos + step + list.length) % list.length];
-      a.setWorld(nextEntry.worldIdx);
-    } else if (this.startSel === 2 && (dir !== 0 || confirm)) {
-      const step = dir !== 0 ? dir : 1;
-      a.setCar((a.getCar() + step + a.cars.length) % a.cars.length);
-    } else if (this.startSel === 3 && confirm) {
+    // A / Enter always starts the currently shown track. Left/Right changes the highlighted value.
+    // Previously confirm on the Strecke row stepped to the next track, and the last entry wrapped
+    // onto GT7 Stunt & Destruction Arena, so pressing A after picking a level launched the arena.
+    if (confirm) {
+      const sel = this.getMenuLaunchSelection();
+      a.setTrackMode(sel.trackMode);
+      if (a.getWorld() !== sel.worldIdx) a.setWorld(sel.worldIdx);
       this.closeStartMenu();
       a.onStartDrive();
       return;
     }
 
-    if (up || down || dir !== 0 || confirm) this.renderStartMenu();
+    if (dir !== 0 && this.startSel === 0) {
+      const mode = this.menuTrackMode ?? a.getTrackMode();
+      const curIdx = modesOrder.indexOf(mode);
+      const nextMode = modesOrder[(curIdx + dir + modesOrder.length) % modesOrder.length];
+      this.menuTrackMode = nextMode;
+      a.setTrackMode(nextMode);
+      const nextList = this.entriesFor(nextMode);
+      if (nextList.length > 0 && !nextList.some((e) => e.worldIdx === this.menuWorldIdx)) {
+        this.menuWorldIdx = nextList[0].worldIdx;
+      }
+      if (this.menuWorldIdx !== null && a.getWorld() !== this.menuWorldIdx) a.setWorld(this.menuWorldIdx);
+    } else if (dir !== 0 && this.startSel === 1) {
+      const mode = this.menuTrackMode ?? a.getTrackMode();
+      const list = this.entriesFor(mode);
+      if (list.length > 0) {
+        const found = list.findIndex((e) => e.worldIdx === this.menuWorldIdx);
+        const curPos = found >= 0 ? found : 0;
+        const nextEntry = list[(curPos + dir + list.length) % list.length];
+        this.menuWorldIdx = nextEntry.worldIdx;
+        a.setWorld(nextEntry.worldIdx);
+      }
+    } else if (dir !== 0 && this.startSel === 2) {
+      a.setCar((a.getCar() + dir + a.cars.length) % a.cars.length);
+    }
+
+    if (up || down || dir !== 0) this.renderStartMenu();
   }
 
   refreshStartMenu() {
@@ -202,13 +241,14 @@ export class Hud {
 
   private renderStartMenu() {
     const a = this.actions;
-    const mode = a.getTrackMode();
+    if (this.menuWorldIdx === null || this.menuTrackMode === null) this.syncMenuSelectionFromGame();
+    const mode = this.menuTrackMode ?? a.getTrackMode();
     const modeLabel =
       mode === "endless" ? "Unendliche Strecken" :
       mode === "circuit" ? "Rundstrecken mit Ziel" :
       "Etappen · Start → Ziel";
-    const list = mode === "endless" ? a.endlessEntries : mode === "circuit" ? a.circuitEntries : a.stageEntries;
-    const entry = list.find((e) => e.worldIdx === a.getWorld()) ?? list[0];
+    const list = this.entriesFor(mode);
+    const entry = list.find((e) => e.worldIdx === this.menuWorldIdx) ?? list.find((e) => e.worldIdx === a.getWorld()) ?? list[0];
     const carIdx = a.getCar();
     const carLabel = a.cars[carIdx];
     this.startEl.innerHTML = `

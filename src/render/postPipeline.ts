@@ -190,6 +190,7 @@ function buildVolumetricSunbeams(): { mesh: THREE.Mesh; uniforms: { uColor: { va
 export class PostPipeline {
   renderer: THREE.WebGLRenderer;
   composer: EffectComposer;
+  directRender = false;
   bloom: UnrealBloomPass;
   grade: ShaderPass;
   sun: THREE.DirectionalLight;
@@ -216,10 +217,20 @@ export class PostPipeline {
   envSource = { day: "prozedural", evening: "prozedural" };
 
   constructor(public canvas: HTMLCanvasElement, public scene: THREE.Scene, public camera: THREE.PerspectiveCamera, private world: WorldRefs, assets: LoadedAssets) {
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", stencil: false });
-    const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.75 : 2.0));
+    const ua = navigator.userAgent || "";
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    const isAndroidWebView = /Android|Capacitor/i.test(ua) || !!cap?.isNativePlatform?.();
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: "high-performance",
+      stencil: false,
+      alpha: false,
+    });
+    const isMobile = /Mobi|Android|iPhone|iPad/i.test(ua);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isAndroidWebView ? 1.5 : isMobile ? 1.75 : 2.0));
     renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x1a2230, 1);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -228,8 +239,30 @@ export class PostPipeline {
     renderer.info.autoReset = false;
     this.renderer = renderer;
 
+    const gl = renderer.getContext();
+    const halfFloatOk = !!(gl.getExtension("EXT_color_buffer_half_float") || gl.getExtension("EXT_color_buffer_float"));
+    let fboOk = true;
+    try {
+      fboOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    } catch {
+      fboOk = false;
+    }
+    // Adreno / Android WebView: HalfFloat + MSAA composer targets can complete as black.
+    this.directRender = isAndroidWebView || !halfFloatOk || !fboOk;
+
+    canvas.addEventListener("webglcontextlost", (ev) => {
+      ev.preventDefault();
+    });
+    canvas.addEventListener("webglcontextrestored", () => {
+      renderer.setClearColor(0x1a2230, 1);
+      this.resize();
+    });
+
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    const rt = new THREE.WebGLRenderTarget(size.x, size.y, { samples: 4, type: THREE.HalfFloatType });
+    const rt = new THREE.WebGLRenderTarget(size.x, size.y, {
+      samples: this.directRender ? 0 : 4,
+      type: this.directRender ? THREE.UnsignedByteType : THREE.HalfFloatType,
+    });
     this.composer = new EffectComposer(renderer, rt);
     this.composer.setPixelRatio(renderer.getPixelRatio());
     this.composer.setSize(window.innerWidth, window.innerHeight);
@@ -912,6 +945,11 @@ export class PostPipeline {
 
   render() {
     this.renderer.info.reset();
+    if (this.directRender) {
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
     this.composer.render();
   }
 }
