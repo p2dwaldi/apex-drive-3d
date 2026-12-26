@@ -70,9 +70,40 @@ export class VtecAudio {
     this.ambience = kind;
   }
 
+  private lastSilentUnlockAt = 0;
+
+  /** True when the Web Audio context exists but is still blocked/suspended. */
+  isSuspended(): boolean {
+    return !!this.ctx && this.ctx.state !== "running";
+  }
+
+  /**
+   * Create the AudioContext if needed, resume it, and kick a 1-sample silent
+   * buffer while suspended. Safe to call repeatedly (startup, gamepad, keys).
+   */
+  unlock() {
+    try {
+      this.start();
+      const ctx = this.ctx;
+      if (!ctx) return;
+      if (ctx.state !== "running") {
+        void ctx.resume().catch(() => {});
+        const now = performance.now();
+        if (now - this.lastSilentUnlockAt > 180) {
+          this.lastSilentUnlockAt = now;
+          const silent = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+          const src = ctx.createBufferSource();
+          src.buffer = silent;
+          src.connect(ctx.destination);
+          src.start(0);
+        }
+      }
+    } catch { /* Audio blockiert */ }
+  }
+
   start() {
     if (this.started) {
-      if (this.ctx?.state === "suspended") this.ctx.resume().catch(() => {});
+      if (this.ctx && this.ctx.state !== "running") this.ctx.resume().catch(() => {});
       return;
     }
     try {

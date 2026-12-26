@@ -514,7 +514,15 @@ async function boot() {
   };
   const audio = new VtecAudio();
   const controls = new Controls();
-  controls.onFirstInput = () => audio.start();
+  const unlockAudio = () => { try { audio.unlock(); } catch { /* Audio blockiert */ } };
+  controls.onFirstInput = unlockAudio;
+  unlockAudio();
+  window.addEventListener("gamepadconnected", unlockAudio);
+  window.addEventListener("keydown", unlockAudio);
+  window.addEventListener("pointerdown", unlockAudio);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") unlockAudio();
+  });
 
   const paintNames = Object.keys(PAINTS);
   let paintIdx = 0;
@@ -743,6 +751,19 @@ async function boot() {
     const nowT = performance.now(); const dt = Math.min((nowT - lastT) / 1000, 0.5); lastT = nowT;
     time += dt;
     const inp = controls.poll(hud.anyMenuOpen);
+    if (
+      inp.gamepadInput ||
+      inp.anyPressed ||
+      controls.menuConfirm ||
+      controls.menuUp ||
+      controls.menuDown ||
+      controls.menuLeft ||
+      controls.menuRight ||
+      controls.menuBack ||
+      audio.isSuspended()
+    ) {
+      unlockAudio();
+    }
     if (inp.startMenuPressed) hud.toggleStartMenu();
     if (inp.gmPressed) hud.toggleGm();
     if (hud.startOpen) hud.startNav(controls.menuUp, controls.menuDown, controls.menuLeft, controls.menuRight, controls.menuConfirm, controls.menuBack);

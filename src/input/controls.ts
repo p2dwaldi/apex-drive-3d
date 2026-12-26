@@ -14,6 +14,7 @@ export interface ControlState {
   worldNextPressed: boolean;
   anyPressed: boolean;
   gamepadConnected: boolean;
+  gamepadInput: boolean;
 }
 
 /**
@@ -31,7 +32,7 @@ export class Controls {
     cameraPressed: false, gmPressed: false, startMenuPressed: false,
     carPrevPressed: false, carNextPressed: false, carSelect: -1,
     worldPrevPressed: false, worldNextPressed: false,
-    anyPressed: false, gamepadConnected: false,
+    anyPressed: false, gamepadConnected: false, gamepadInput: false,
   };
   private prevCam = false;
   private prevGm = false;
@@ -90,6 +91,7 @@ export class Controls {
       k.has("Escape") || k.has("Backspace"),
     ];
 
+    let gamepadInput = false;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const gp of pads) {
       if (!gp || !gp.connected) continue;
@@ -121,7 +123,10 @@ export class Controls {
         if (b[12]?.pressed) worldPrev = true;
         if (b[13]?.pressed) worldNext = true;
       }
-      if (rt > 0.1 || lt > 0.1 || Math.abs(ax) > 0.2 || b.some((x) => x.pressed)) this.first();
+      if (rt > 0.04 || lt > 0.04 || Math.abs(ax) > 0.12 || Math.abs(ay) > 0.12 || b.some((x) => x.pressed)) {
+        gamepadInput = true;
+        this.first();
+      }
     }
     for (let i = 0; i < 6; i++) {
       const edge = nav[i] && !this.prevNav[i];
@@ -157,6 +162,7 @@ export class Controls {
     s.worldNextPressed = !menuOpen && worldNext && !this.prevWorldNext;
     s.anyPressed = throttle > 0 || brake > 0 || Math.abs(steer) > 0 || handbrake || cam || gm;
     s.gamepadConnected = connected;
+    s.gamepadInput = gamepadInput;
     this.prevCam = cam;
     this.prevGm = gm;
     this.prevStartMenu = startMenu;
