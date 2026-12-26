@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { buildEndlessRoadsidePolish } from "./grovescapeRoadside";
 
 /**
  * Pacific Redwood Fogway · Küstenwald — Theoretically Infinite Chunk-Streamed Three.js World
@@ -1484,6 +1485,22 @@ export function buildEndlessPacificRedwoods(
   const spBridge = makeSpawn(chunkLen * 4 - 16);
 
   let elapsed = 0;
+  // GroveScape-Layer-Cluster + Kilometer-Pfosten + Ausweich-Barrieren, Pool folgt dem Spieler (+3 Draw Calls)
+  const roadsidePolish = buildEndlessRoadsidePolish({
+    heightAt: math.heightAt,
+    sampleRoad: math.sampleRoad,
+    clusterMinLat: roadHalfW + 3.2,
+    clusterMaxLat: roadHalfW + 9.5,
+    clearLat: roadHalfW + 1.8,
+    markerLat: roadHalfW + 1.9,
+    coastal: true,
+    seed: 47,
+  });
+  group.add(roadsidePolish.group);
+  stats.roadsideClusters = roadsidePolish.counts.clusters;
+  stats.roadsideKmPosts = roadsidePolish.counts.kmPosts;
+  stats.roadsideBarriers = roadsidePolish.counts.barriers;
+
   const update = (dt: number, carPos: THREE.Vector3): void => {
     elapsed += dt;
     grassUniforms.uTime.value = elapsed;
@@ -1491,6 +1508,7 @@ export function buildEndlessPacificRedwoods(
 
     const cIdx = Math.floor(carPos.z / chunkLen);
     syncWindow(cIdx);
+    roadsidePolish.follow(carPos, road);
 
     skyDome.position.set(carPos.x, carPos.y * 0.35, carPos.z);
     creekMesh.position.set(carPos.x, Math.min(carPos.y - 4.8, 3.0), carPos.z);

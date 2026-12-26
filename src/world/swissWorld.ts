@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { LoadedAssets, PBRSet, fbm, hash2 } from "./assets";
+import { buildRoadsidePolish } from "./grovescapeRoadside";
 
 export const WORLD_HALF = 210;
 export const ROAD_HALF_W = 4.75;
@@ -1505,6 +1506,26 @@ varying float vBladeH; varying float vVar;`)
     aussicht: new THREE.Vector3(road[ai].x, road[ai].y, road[ai].z),
     heading: { landstrasse: headingOf(li), doerfli: headingOf(vi), aussicht: headingOf(ai) },
   };
+
+  // GroveScape-Layer-Cluster + Kilometer-Pfosten + Ausweich-Barrieren (3 gepoolte InstancedMesh = +3 Draw Calls)
+  const roadsidePolish = buildRoadsidePolish({
+    road,
+    heightAt,
+    roadDistance: (x, z) => ridx.nearest(x, z).d,
+    clusterMinLat: ROAD_HALF_W + 3.0,
+    clusterMaxLat: ROAD_HALF_W + 9.5,
+    clearLat: ROAD_HALF_W + 1.4,
+    markerLat: ROAD_HALF_W + 1.35,
+    clusterStepM: 8,
+    kmStepM: 250,
+    seed: 23,
+    exclude: (x, z) => Math.hypot(x - villageCenter.x, z - villageCenter.z) < squareR + 10,
+  });
+  group.add(roadsidePolish.group);
+  stats.roadsideClusters = roadsidePolish.counts.clusters;
+  stats.roadsideKmPosts = roadsidePolish.counts.kmPosts;
+  stats.roadsideBarriers = roadsidePolish.counts.barriers;
+  stats.roadsideMinClearance = Math.round(roadsidePolish.minRoadDistance * 100) / 100;
 
   const update = (dt: number, carPos: THREE.Vector3) => {
     grassUniforms.uTime.value += dt;

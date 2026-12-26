@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { buildRoadsidePolish } from "./grovescapeRoadside";
 
 /**
  * Gotthard-Klausen Grand Tour — Handcrafted Non-Generative 8.5 km (8,500 m)
@@ -1565,6 +1566,30 @@ export function createStageAlpineGrandTour(
 
   updateChunks(startTransform.position);
   countVisibleStats();
+
+  // GroveScape-Layer-Cluster + Kilometer-Pfosten + Ausweich-Barrieren ausserhalb von Bankett/Leitplanke (+3 Draw Calls)
+  const roadsidePolish = buildRoadsidePolish({
+    road,
+    heightAt,
+    roadDistance: (x, z) => sampleRoad(x, z).distance,
+    clusterMinLat: SHOULDER_HALF_WIDTH + 1.6,
+    clusterMaxLat: SHOULDER_HALF_WIDTH + 9.0,
+    clearLat: SHOULDER_HALF_WIDTH + 0.6,
+    markerLat: SHOULDER_HALF_WIDTH + 0.9,
+    clusterStepM: 11,
+    kmStepM: 500,
+    seed: 31,
+    skip: (p, side) =>
+      (p.s >= VIADUCT_START_S - 30 && p.s <= VIADUCT_END_S + 30) ||
+      (p.s >= TUNNEL_START_S - 30 && p.s <= TUNNEL_END_S + 30) ||
+      (side < 0 && p.s >= LAKE_START_S - 60),
+  });
+  // Seeseite: nichts ins Wasser setzen
+  group.add(roadsidePolish.group);
+  stats.roadsideClusters = roadsidePolish.counts.clusters;
+  stats.roadsideKmPosts = roadsidePolish.counts.kmPosts;
+  stats.roadsideBarriers = roadsidePolish.counts.barriers;
+  stats.roadsideMinClearance = Math.round(roadsidePolish.minRoadDistance * 100) / 100;
 
   const update = (dt: number, carPos: THREE.Vector3): void => {
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1);
