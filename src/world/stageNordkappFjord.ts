@@ -342,6 +342,68 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
   terrainMat.color.setHex(0x6a727c);
   enhanceMicroRelief(terrainMat, "rock", 14, 14, 0.28);
 
+  // LKR-107: Poly Haven CC0 cliff_side PBR auf der rechten glatten Steilwand (Fels-Relief statt Plastik-Grau).
+  // Terrain-UVs sind bereits welt-skaliert (u = Querversatz * 0.08, v = Strecke * 0.04); die Wand nutzt
+  // Strecke + Welthoehe, damit die Textur an der steilen Flanke nicht senkrecht verschmiert.
+  if (typeof window !== "undefined") {
+    const wallLoader = new THREE.TextureLoader();
+    const wallBase = (import.meta.env.BASE_URL || "/") + "textures/";
+    const mkWallTex = (file: string, srgb: boolean) => {
+      const t = wallLoader.load(wallBase + file);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.anisotropy = 8;
+      return t;
+    };
+    const wallDiff = mkWallTex("swiss_cliff_diff.jpg", true);
+    const wallNor = mkWallTex("swiss_cliff_nor.jpg", false);
+    const wallArm = mkWallTex("swiss_cliff_arm.jpg", false);
+    terrainMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWallDiff = { value: wallDiff };
+      shader.uniforms.uWallNor = { value: wallNor };
+      shader.uniforms.uWallArm = { value: wallArm };
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vWallWorld;\nvarying vec2 vWallUv;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWallWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;\nvWallUv = uv;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform sampler2D uWallDiff;\nuniform sampler2D uWallNor;\nuniform sampler2D uWallArm;\nvarying vec3 vWallWorld;\nvarying vec2 vWallUv;\nfloat gWallMask = 0.0;\nvec2 gWallUv = vec2( 0.0 );\nvec3 gWallCol = vec3( 0.0 );")
+        .replace("#include <map_fragment>", "#include <map_fragment>\n" + [
+          "        {",
+          "          float wallOff = vWallUv.x / 0.08;",
+          "          gWallMask = smoothstep( 0.4, 2.2, wallOff );",
+          "          gWallUv = vec2( vWallUv.y * 2.2, vWallWorld.y * 0.085 );",
+          "          if ( gWallMask > 0.001 ) {",
+          "            vec3 wGeoN = normalize( cross( dFdx( vWallWorld ), dFdy( vWallWorld ) ) );",
+          "            vec3 wBlend = pow( abs( wGeoN ), vec3( 3.0 ) );",
+          "            wBlend /= max( dot( wBlend, vec3( 1.0 ) ), 1e-4 );",
+          "            vec3 wallCol = texture2D( uWallDiff, vWallWorld.zy * 0.145 ).rgb * wBlend.x",
+          "                        + texture2D( uWallDiff, vWallWorld.xz * 0.145 ).rgb * wBlend.y",
+          "                        + texture2D( uWallDiff, vWallWorld.xy * 0.145 ).rgb * wBlend.z;",
+          "            wallCol = pow( wallCol, vec3( 0.86 ) ) * 1.12;",
+          "            gWallCol = wallCol;",
+          "          }",
+          "        }"].join("\n"))
+        .replace("#include <color_fragment>", "#include <color_fragment>\n        diffuseColor.rgb = mix( diffuseColor.rgb, gWallCol, gWallMask );")
+        .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n        roughnessFactor = mix( roughnessFactor, 0.90 * clamp( texture2D( uWallArm, gWallUv ).g * 1.15, 0.75, 1.0 ), gWallMask );")
+        .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n" + [
+          "        if ( gWallMask > 0.001 ) {",
+          "          vec3 wallN = texture2D( uWallNor, gWallUv ).xyz * 2.0 - 1.0;",
+          "          wallN.xy *= 1.2;",
+          "          vec3 wDp1 = dFdx( - vViewPosition );",
+          "          vec3 wDp2 = dFdy( - vViewPosition );",
+          "          vec2 wDuv1 = dFdx( gWallUv );",
+          "          vec2 wDuv2 = dFdy( gWallUv );",
+          "          vec3 wDp2perp = cross( wDp2, normal );",
+          "          vec3 wDp1perp = cross( normal, wDp1 );",
+          "          vec3 wT = wDp2perp * wDuv1.x + wDp1perp * wDuv2.x;",
+          "          vec3 wB = wDp2perp * wDuv1.y + wDp1perp * wDuv2.y;",
+          "          float wInv = inversesqrt( max( max( dot( wT, wT ), dot( wB, wB ) ), 1e-8 ) );",
+          "          normal = normalize( mix( normal, normalize( mat3( wT * wInv, wB * wInv, normal ) * wallN ), gWallMask ) );",
+          "        }"].join("\n"));
+    };
+    terrainMat.customProgramCacheKey = () => "nordkapp_right_cliff_pbr_v107";
+  }
+
   const guardMat = new THREE.MeshStandardMaterial({
     color: 0xcbd2da,
     roughness: 0.45,

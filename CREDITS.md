@@ -97,3 +97,5 @@ The roadside, paddock and cliff props below are from [Poly Haven](https://polyha
 Attribution: Solar System Scope textures, https://www.solarsystemscope.com/textures/, CC-BY-4.0. Moon map: NASA's Scientific Visualization Studio / LRO LROC, public domain.
 
 Note: `planet_mars.jpg` is the unmodified source map. Its north polar cap contains a pale no-data strip from the source mosaic.
+
+| public/models/prop_bob_lit_tower_aaa.glb | Bndrwe/bob (MIT, https://github.com/bndrwe/bob) 1.3.2 - Hero-Turm mit mat("windows"), Fassaden aus bob-Renders gebacken | MIT |

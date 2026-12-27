@@ -1700,6 +1700,9 @@ export function buildEndlessTokyoExpressway(
     placeFelixProp("simready_cone.glb", cones, "TokyoCone", 0.72);
     placeFelixProp("simready_barrel.glb", barrels, "TokyoBarrel", 0.95);
     placeFelixProp("simready_crate.glb", crates, "TokyoCrate", 0.8);
+    // LKR-106: bob 1.3.2 Hero-Turm mit bob mat("windows") (beluechtete Innenraeume hinter Glas, in die Fassade gebacken).
+    const bobTowers = [roadSpot(58, -1, HW + 17, 0.12, 1), roadSpot(104, 1, HW + 19, -0.1, 0.86)];
+    placeFelixProp("prop_bob_lit_tower_aaa.glb", bobTowers, "BobLitTower", 46);
     const felixFill = new THREE.HemisphereLight(0x8aa4c8, 0x34425c, 0.38);
     felixFill.name = "TokyoFelixCoolFill";
     group.add(felixFill);
