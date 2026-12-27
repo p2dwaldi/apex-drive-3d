@@ -1,3 +1,4 @@
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -1184,7 +1185,7 @@ export function buildEndlessEnduroTrack(
         float rutRoughL = exp(-pow((vMapUv.x - 0.30) * 9.0, 2.0));
         float rutRoughR = exp(-pow((vMapUv.x - 0.70) * 9.0, 2.0));
         float wetRut = clamp(rutRoughL + rutRoughR, 0.0, 1.0);
-        roughnessFactor = mix(roughnessFactor, 0.22, wetRut * 0.78);`,
+        roughnessFactor = mix(roughnessFactor, 0.74, wetRut * 0.55); // ADAS-233: matte, dunkle Spurrillen statt Plastikglanz`,
       );
   };
   trackMat.customProgramCacheKey = () => "enduro-mud-ruts-v2";
@@ -1237,10 +1238,10 @@ export function buildEndlessEnduroTrack(
   // Dual-roughness glossy mud puddle material (alpha-blended reflective, 0 transmission!)
   const puddleMat = new THREE.MeshPhysicalMaterial({
     color: 0x262119,
-    roughness: 0.10,
-    metalness: 0.12,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.10,
+    roughness: 0.46,
+    metalness: 0.04,
+    clearcoat: 0.12,
+    clearcoatRoughness: 0.42,
     envMapIntensity: 1.02,
     transparent: true,
     opacity: 0.84,
@@ -1431,6 +1432,81 @@ export function buildEndlessEnduroTrack(
 
   // Initialize starting window around z = 0
   syncChunks(0);
+
+
+  // ADAS-233 Felix-Push: vorgefertigte Poly-Haven-CC0- / NVIDIA-SimReady-Props (CC-BY-4.0) + volumetrische 3D-Fichten, instanziiert.
+  if (typeof window !== "undefined") {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    type PropSpot = { x: number; y: number; z: number; rot: number; s: number };
+    const placeFelixProp = (file: string, spots: PropSpot[], name: string, targetHeight: number, foliage = false) => {
+      if (!spots.length) return;
+      propLoader.load(propBase + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          if (phys.isMeshStandardMaterial && !foliage) phys.roughness = Math.max(phys.roughness, 0.62);
+          if (foliage || mat.transparent || mat.alphaTest > 0) {
+            mat.alphaTest = 0.45;
+            mat.depthWrite = true;
+            mat.transparent = false;
+            mat.side = THREE.DoubleSide;
+          }
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          geo.translate(0, -box.min.y, 0);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, sp.y - (foliage ? 0.15 : 0.03), sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = name + "_" + pi;
+          group.add(im);
+        });
+      });
+    };
+
+    const roadSpot = (z: number, side: number, lat: number, rot = 0, s = 1): PropSpot => {
+      const cx = math.centerX(z);
+      const dx = math.centerDX(z);
+      const l = Math.hypot(dx, 1);
+      const x = cx + (side * lat) / l;
+      const zz = z - (side * lat * dx) / l;
+      return { x, y: math.heightAt(x, zz), z: zz, rot: Math.atan2(dx, 1) + rot, s };
+    };
+
+    const HW = trackHalfW;
+    const spruces = [roadSpot(34, 1, HW + 8.5, 0.3, 1.0), roadSpot(48, -1, HW + 10.0, 1.1, 1.15), roadSpot(63, 1, HW + 12.5, 2.0, 0.9),
+      roadSpot(78, -1, HW + 8.0, 0.6, 1.05), roadSpot(96, 1, HW + 9.5, 1.7, 1.1), roadSpot(112, -1, HW + 12.0, 2.6, 0.95), roadSpot(128, 1, HW + 11.0, 0.9, 1.0)];
+    const rockA = [roadSpot(30, -1, HW + 4.2, 0.4, 1.0), roadSpot(70, 1, HW + 5.0, 1.9, 1.2)];
+    const rockB = [roadSpot(44, 1, HW + 4.6, 2.3, 1.1), roadSpot(88, -1, HW + 5.4, 0.8, 0.95)];
+    const cones = [roadSpot(20, 1, HW + 1.3), roadSpot(23, 1, HW + 1.3), roadSpot(26, 1, HW + 1.3), roadSpot(20, -1, HW + 1.3), roadSpot(23, -1, HW + 1.3), roadSpot(26, -1, HW + 1.3)];
+    const barrels = [roadSpot(17, -1, HW + 2.6, 0.3), roadSpot(17.9, -1, HW + 3.5, 1.2)];
+    placeFelixProp("tree_alpine_spruce_aaa.glb", spruces, "EnduroSpruceGlb", 11.0, true);
+    placeFelixProp("ph_rock_07_cc0.glb", rockA, "EnduroRock07", 1.7);
+    placeFelixProp("ph_rock_09_cc0.glb", rockB, "EnduroRock09", 1.5);
+    placeFelixProp("simready_cone.glb", cones, "EnduroCone", 0.72);
+    placeFelixProp("simready_barrel.glb", barrels, "EnduroBarrel", 0.95);
+
+  }
 
   // Spawn points matching WorldRefs contract
   const mkSpawn = (z: number): { pos: THREE.Vector3; heading: number } => {

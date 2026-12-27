@@ -65,7 +65,7 @@ export class Hud {
   private lastSpeed = -1;
   private lastGear = "";
   private lastVtec: boolean | null = null;
-  private powerLabel = "VTEC";
+  private powerLabel = "APEX";
   private bannerTimer = 0;
 
   constructor(private actions: GmActions) {
@@ -82,7 +82,7 @@ export class Hud {
         <div id="banner"></div>
         <div id="cluster">
           <canvas id="tacho" width="600" height="600"></canvas>
-          <div id="vtec">VTEC</div>
+          <div id="vtec">APEX</div>
           <div id="speed"><div class="num">0</div><div class="unit">KM/H</div></div>
           <div id="gear">1</div>
           <div id="n2oBar" aria-hidden="true"><div id="n2oFill"></div></div>
@@ -417,7 +417,7 @@ export class Hud {
     c.fillStyle = "rgba(255,170,70,0.9)";
     c.font = "600 22px Arial";
     const av = ang(6900);
-    c.fillText(this.powerLabel === "V10 GT" ? "APEX ZONE" : "VTEC ZONE", cx + Math.cos(av) * (R + 62) - 10, cy + Math.sin(av) * (R + 62));
+    c.fillText("APEX ZONE", cx + Math.cos(av) * (R + 62) - 10, cy + Math.sin(av) * (R + 62));
     c.fillStyle = "#aeb6c2";
     c.font = "500 24px Arial";
     c.fillText(`${Math.round(rpm)} U/MIN`, cx, cy + 150);

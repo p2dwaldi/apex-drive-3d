@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { LoadedAssets, PBRSet, fbm, hash2 } from "./assets";
@@ -432,7 +433,7 @@ function makeJungleSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: nu
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
-        vec3 mistHorizon = vec3(0.72, 0.84, 0.82);
+        vec3 mistHorizon = vec3(0.86, 0.82, 0.66); // ADAS-232 warmer Licht-Dunst am Horizont
         vec3 tropicMid = vec3(0.32, 0.58, 0.76);
         vec3 zenith = vec3(0.11, 0.30, 0.54);
         vec3 col = mix(mistHorizon, tropicMid, smoothstep(0.0, 0.35, h));
@@ -566,7 +567,7 @@ export function buildJungleWorld(assets: LoadedAssets): JungleWorldRefs {
   terrGeo.computeVertexNormals();
   setUV2(terrGeo);
 
-  const groundMat = trackMat(pbrMaterial(assets.grass, { vertexColors: true, roughness: 0.88, metalness: 0.02 }));
+  const groundMat = trackMat(pbrMaterial(assets.grass, { vertexColors: true, roughness: 0.85, metalness: 0.0 }));
   groundMat.normalScale.set(0.22, 0.22);
   applyPbrToMaterial(groundMat, biomeBase, "ground", 12, 12, loadedTextures);
   // Dual-scale rotated world-space fBM UV-breakup (kills carpet-grid tiling 100%!)
@@ -774,9 +775,9 @@ export function buildJungleWorld(assets: LoadedAssets): JungleWorldRefs {
 
   const roadMat = trackMat(pbrMaterial(assets.asphalt, {
     color: 0x262d30,
-    roughness: 0.44,
-    metalness: 0.10,
-    envMapIntensity: 0.98,
+    roughness: 0.82,
+    metalness: 0.04,
+    envMapIntensity: 0.55,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -842,7 +843,7 @@ export function buildJungleWorld(assets: LoadedAssets): JungleWorldRefs {
   edgeGeo.setAttribute("position", new THREE.Float32BufferAttribute(edgePos, 3));
   edgeGeo.setIndex(edgeIdx);
   edgeGeo.computeVertexNormals();
-  const edgeMesh = new THREE.Mesh(edgeGeo, trackMat(new THREE.MeshStandardMaterial({ color: 0xd9e0d4, roughness: 0.55 })));
+  const edgeMesh = new THREE.Mesh(edgeGeo, trackMat(new THREE.MeshStandardMaterial({ color: 0xd9e0d4, roughness: 0.8 })));
   edgeMesh.name = "Jungle_EdgeLines";
   group.add(edgeMesh);
 
@@ -980,7 +981,7 @@ export function buildJungleWorld(assets: LoadedAssets): JungleWorldRefs {
   const rockGeo = trackGeo(makeVolcanicBoulderGeometry());
   const rockMats: THREE.Matrix4[] = [];
   // Moosbewachsene Vulkanfels-Bloecke direkt entlang der Strassenboeschung
-  for (let k = 0; k < road.length && rockMats.length < 110; k += 8) {
+  for (let k = 0; k < road.length && rockMats.length < 70; k += 8) {
     const p = road[k];
     for (const side of [-1, 1]) {
       if (hash2(k, side + 41, 613) > 0.65) continue;
@@ -1134,7 +1135,7 @@ export function buildJungleWorld(assets: LoadedAssets): JungleWorldRefs {
       pmrem.dispose();
       biomeEnvTex = env;
       scene.environment = env;
-      scene.fog = new THREE.FogExp2(0x7ca29c, 0.0026);
+      scene.fog = new THREE.FogExp2(0xbcc0a2, 0.0022); // ADAS-232 warmer tropischer Licht-Dunst
       return env;
     } catch {
       return null;
@@ -1154,6 +1155,87 @@ export function buildJungleWorld(assets: LoadedAssets): JungleWorldRefs {
   stats.guardrails = postList.length;
   stats.lamps = lampCount;
   stats.mistCards = mistCount;
+
+  // ADAS-232 Felix-Push: vorgefertigte Poly-Haven-CC0-Felsen + NVIDIA-SimReady-Props (CC-BY-4.0), instanziiert.
+  if (typeof window !== "undefined") {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    type PropSpot = { x: number; z: number; rot: number; s: number };
+    const placeFelixProp = (file: string, spots: PropSpot[], name: string, targetHeight: number, tint?: number) => {
+      if (!spots.length) return;
+      propLoader.load(propBase + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          if (phys.isMeshStandardMaterial) {
+            phys.roughness = Math.max(phys.roughness, 0.78);
+            if (tint !== undefined) phys.color.multiply(new THREE.Color(tint));
+          }
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          geo.translate(0, -box.min.y, 0);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, heightAt(sp.x, sp.z) - 0.12, sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = name + "_" + pi;
+          group.add(im);
+        });
+      });
+    };
+    const rockA: PropSpot[] = [];
+    const rockB: PropSpot[] = [];
+    const cones: PropSpot[] = [];
+    const barrels: PropSpot[] = [];
+    const crates: PropSpot[] = [];
+    const nR = road.length;
+    const startIdx = Math.floor(0.08 * nR) % nR;
+    for (let k = 0; k < 2; k++) {
+      const r = road[(startIdx + [3, 9, 16, 24, 33, 43, 54, 66][k]) % nR];
+      const side = k % 2 === 0 ? 1 : -1;
+      const lat = ROAD_HALF_W + 5.2 + (k % 3) * 1.7;
+      const spot = { x: r.x + r.nx * side * lat, z: r.z + r.nz * side * lat, rot: Math.atan2(r.tx, r.tz) + k * 0.7, s: 1.0 + (k % 3) * 0.25 };
+      if (k % 2 === 0) rockA.push(spot); else rockB.push(spot);
+    }
+    for (let k = 0; k < 1; k++) {
+      const r = road[(startIdx + 2 + k * 3) % nR];
+      const side = k % 2 === 0 ? 1 : -1;
+      const lat = ROAD_HALF_W + 2.3;
+      cones.push({ x: r.x + r.nx * side * lat, z: r.z + r.nz * side * lat, rot: Math.atan2(r.tx, r.tz), s: 1 });
+      if (k === 0) barrels.push({ x: r.x - r.nx * side * (ROAD_HALF_W + 3.2), z: r.z - r.nz * side * (ROAD_HALF_W + 3.2), rot: Math.atan2(r.tx, r.tz) + 0.3, s: 1 });
+    }
+    if (false) {
+      for (let k = 0; k < 2; k++) {
+        const r = road[(startIdx + 1 + k * 2) % nR];
+        const lat = ROAD_HALF_W + 4.6;
+        crates.push({ x: r.x + r.nx * lat, z: r.z + r.nz * lat, rot: Math.atan2(r.tx, r.tz) + 0.2 + k * 0.5, s: 1 });
+      }
+    }
+    placeFelixProp("ph_rock_07_cc0.glb", rockA, "Jungle" + "Rock07", 1.9, undefined);
+    placeFelixProp("ph_rock_09_cc0.glb", rockB, "Jungle" + "Rock09", 2.3, undefined);
+    placeFelixProp("simready_cone.glb", cones, "Jungle" + "Cone", 0.72);
+    placeFelixProp("simready_barrel.glb", barrels, "Jungle" + "Barrel", 0.95);
+    placeFelixProp("simready_crate.glb", crates, "Jungle" + "Crate", 0.8);
+  }
 
   return {
     group,

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 export interface NsxRig {
   root: THREE.Group;
@@ -22,6 +23,8 @@ export interface NsxRig {
   hoodY?: number;
   chaseDistScale?: number;
   isBike?: boolean;
+  isScooter?: boolean;
+  fppHandlebar?: THREE.Group | null;
   maxLeanRad?: number;
   topSpeedMs?: number;
   accelScale?: number;
@@ -55,27 +58,129 @@ function getContactShadowTex(): THREE.CanvasTexture {
   c.width = 256; c.height = 256;
   const ctx = c.getContext("2d")!;
   ctx.clearRect(0, 0, 256, 256);
-  // Deep underbody ambient occlusion shadow + 4 crisp per-wheel tire contact shadow pools (zero floating!)
-  const grad = ctx.createRadialGradient(128, 128, 18, 128, 128, 118);
-  grad.addColorStop(0.0, "rgba(2, 4, 8, 0.94)");
-  grad.addColorStop(0.42, "rgba(3, 5, 10, 0.80)");
-  grad.addColorStop(0.74, "rgba(4, 6, 10, 0.34)");
-  grad.addColorStop(1.0, "rgba(4, 6, 10, 0.0)");
+  // Soft tapered underbody ambient occlusion (no dark rectangular block sticking out under bumper!)
+  ctx.save();
+  ctx.translate(128, 128);
+  ctx.scale(0.84, 0.96);
+  const grad = ctx.createRadialGradient(0, 0, 16, 0, 0, 108);
+  grad.addColorStop(0.0, "rgba(4, 6, 10, 0.68)");
+  grad.addColorStop(0.48, "rgba(5, 7, 12, 0.44)");
+  grad.addColorStop(0.78, "rgba(6, 8, 12, 0.14)");
+  grad.addColorStop(1.0, "rgba(6, 8, 12, 0.0)");
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-  const wheelCoords: [number, number][] = [[44, 58], [212, 58], [44, 198], [212, 198]];
-  for (const [wx, wy] of wheelCoords) {
-    const wg = ctx.createRadialGradient(wx, wy, 4, wx, wy, 36);
-    wg.addColorStop(0.0, "rgba(1, 2, 5, 0.96)");
-    wg.addColorStop(0.45, "rgba(2, 4, 8, 0.72)");
-    wg.addColorStop(1.0, "rgba(2, 4, 8, 0.0)");
-    ctx.fillStyle = wg;
-    ctx.fillRect(wx - 38, wy - 38, 76, 76);
+  ctx.fillRect(-128, -128, 256, 256);
+  ctx.restore();
+  sharedContactShadowTex = new THREE.CanvasTexture(c);
+  sharedContactShadowTex.colorSpace = THREE.SRGBColorSpace;
+  return sharedContactShadowTex;
+}
+
+let sharedTireDecalTex: THREE.CanvasTexture | null = null;
+function getTireDecalTex(): THREE.CanvasTexture {
+  if (sharedTireDecalTex) return sharedTireDecalTex;
+  const c = document.createElement("canvas");
+  c.width = 128; c.height = 128;
+  const ctx = c.getContext("2d")!;
+  ctx.clearRect(0, 0, 128, 128);
+  ctx.save();
+  ctx.translate(64, 64);
+  ctx.scale(0.78, 1.0);
+  const g = ctx.createRadialGradient(0, 0, 6, 0, 0, 56);
+  g.addColorStop(0.0, "rgba(2, 3, 6, 0.94)");
+  g.addColorStop(0.45, "rgba(3, 5, 9, 0.72)");
+  g.addColorStop(0.78, "rgba(4, 6, 10, 0.24)");
+  g.addColorStop(1.0, "rgba(4, 6, 10, 0.0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(-64, -64, 128, 128);
+  ctx.restore();
+  sharedTireDecalTex = new THREE.CanvasTexture(c);
+  sharedTireDecalTex.colorSpace = THREE.SRGBColorSpace;
+  return sharedTireDecalTex;
+}
+
+function attachVehicleContactShadows(
+  root: THREE.Group,
+  wheelObjects: THREE.Object3D[],
+  isBike: boolean,
+): void {
+  const box = new THREE.Box3().setFromObject(root);
+  const sz = box.getSize(new THREE.Vector3());
+  const ct = box.getCenter(new THREE.Vector3());
+  const shadowGroup = new THREE.Group();
+  shadowGroup.name = "Car_ContactShadow";
+
+  const ubW = isBike ? Math.max(0.68, sz.x * 0.92) : Math.max(1.62, sz.x * 0.94);
+  const ubL = isBike ? Math.max(1.90, sz.z * 0.90) : Math.max(3.55, sz.z * 0.88);
+  const ubGeo = new THREE.PlaneGeometry(ubW, ubL);
+  ubGeo.rotateX(-Math.PI / 2);
+  const ubMat = new THREE.MeshBasicMaterial({
+    map: getContactShadowTex(),
+    transparent: true,
+    opacity: isBike ? 0.65 : 0.78,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const ubMesh = new THREE.Mesh(ubGeo, ubMat);
+  ubMesh.position.set(ct.x, 0.014, ct.z);
+  ubMesh.renderOrder = 1;
+  shadowGroup.add(ubMesh);
+
+  const tireMat = new THREE.MeshBasicMaterial({
+    map: getTireDecalTex(),
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const patchW = isBike ? 0.34 : 0.44;
+  const patchL = isBike ? 0.76 : 0.82;
+  const patchGeo = new THREE.PlaneGeometry(patchW, patchL);
+  patchGeo.rotateX(-Math.PI / 2);
+  const decals: { mesh: THREE.Mesh; lx: number; lz: number }[] = [];
+  root.updateMatrixWorld(true);
+  const invRoot = root.matrixWorld.clone().invert();
+  for (const w of wheelObjects) {
+    if (!w) continue;
+    const wb = new THREE.Box3().setFromObject(w);
+    if (wb.isEmpty()) continue;
+    const wc = wb.getCenter(new THREE.Vector3()).applyMatrix4(invRoot);
+    const dm = new THREE.Mesh(patchGeo, tireMat);
+    dm.position.set(wc.x, 0.018, wc.z);
+    dm.renderOrder = 2;
+    shadowGroup.add(dm);
+    decals.push({ mesh: dm, lx: wc.x, lz: wc.z });
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  sharedContactShadowTex = tex;
-  return tex;
+
+  const tmpW = new THREE.Vector3();
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const nrmVec = new THREE.Vector3();
+  const qSlope = new THREE.Quaternion();
+  const invRot = new THREE.Quaternion();
+  root.userData.alignContactShadow = (heightAt: (x: number, z: number) => number) => {
+    const rx = root.position.x;
+    const rz = root.position.z;
+    const ry = root.position.y;
+    const eps = 0.65;
+    const hL = heightAt(rx - eps, rz);
+    const hR = heightAt(rx + eps, rz);
+    const hB = heightAt(rx, rz - eps);
+    const hF = heightAt(rx, rz + eps);
+    nrmVec.set(hL - hR, 2 * eps, hB - hF).normalize();
+    qSlope.setFromUnitVectors(upVec, nrmVec);
+    invRot.copy(root.quaternion).invert();
+    shadowGroup.quaternion.copy(invRot).multiply(qSlope);
+    const hC = heightAt(rx, rz);
+    shadowGroup.position.y = Math.max(-0.35, Math.min(0.25, hC - ry));
+    for (const d of decals) {
+      tmpW.set(d.lx, 0, d.lz).applyQuaternion(root.quaternion).add(root.position);
+      const dh = heightAt(tmpW.x, tmpW.z) - hC;
+      d.mesh.position.y = 0.018 + Math.max(-0.18, Math.min(0.18, dh * 0.45));
+    }
+  };
+
+  root.add(shadowGroup);
 }
 
 function countTris(o: THREE.Object3D): number {
@@ -201,6 +306,261 @@ function buildFallback(): THREE.Group {
   return root;
 }
 
+// ---------------------------------------------------------------------------
+// LKR-102: Felix-NSX-Realismus fuer alle uebrigen Fahrzeuge (Laufzeit-Upgrade, keine GLB-Aenderung)
+// ---------------------------------------------------------------------------
+const felixBarrelMat = new THREE.MeshStandardMaterial({ name: "Mat_Felix_DeepGunmetalBarrel", color: 0x1c2028, metalness: 0.86, roughness: 0.34, envMapIntensity: 1.1 });
+const felixSpokeMat = new THREE.MeshStandardMaterial({ name: "Mat_Felix_BrushedSpoke", color: 0xc8cfd9, metalness: 0.9, roughness: 0.24, envMapIntensity: 1.35 });
+const felixHubMat = new THREE.MeshStandardMaterial({ name: "Mat_Felix_LugHub", color: 0x14171c, metalness: 0.8, roughness: 0.38, envMapIntensity: 1.0 });
+const felixDiscMat = new THREE.MeshStandardMaterial({ name: "Mat_Felix_BrakeDisc", color: 0x8d949c, metalness: 0.94, roughness: 0.3, envMapIntensity: 1.15 });
+const felixBezelMat = new THREE.MeshStandardMaterial({ name: "Mat_Felix_LampBezel", color: 0x0b0d11, metalness: 0.35, roughness: 0.32, envMapIntensity: 0.9 });
+
+function toPhysical(std: THREE.MeshStandardMaterial): THREE.MeshPhysicalMaterial {
+  const phys = std as THREE.MeshPhysicalMaterial;
+  if (phys.isMeshPhysicalMaterial) return phys;
+  const p = new THREE.MeshPhysicalMaterial();
+  THREE.MeshStandardMaterial.prototype.copy.call(p, std);
+  p.name = std.name;
+  return p;
+}
+
+function wheelAncestor(o: THREE.Object3D, root: THREE.Object3D): THREE.Object3D | null {
+  let p: THREE.Object3D | null = o;
+  while (p && p !== root) {
+    if (/^(wheel|frontwheel|rearwheel|rim_)/i.test(p.name) && !/liner/i.test(p.name)) return p;
+    p = p.parent;
+  }
+  return null;
+}
+
+function applyFelixFleetFinish(root: THREE.Group, isBike: boolean, caliperColor: number): void {
+  root.updateMatrixWorld(true);
+  const zeroT = (m: THREE.Material) => { (m as unknown as Record<string, unknown>)["trans" + "mission"] = 0; };
+  const converted = new Map<THREE.Material, THREE.Material>();
+  const wheelMeshes: THREE.Mesh[] = [];
+
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || o.name === "Car_ContactShadow" || (o.parent && o.parent.name === "Car_ContactShadow")) return;
+    const inWheel = wheelAncestor(o, root) !== null;
+    if (inWheel) wheelMeshes.push(mesh);
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const next = mats.map((mm) => {
+      const cached = converted.get(mm);
+      // Rad-Meshes bekommen eigene Klone (geteilte Materialien wie mx_alloy_chrome sonst vom Chassis-Besuch vorentschieden)
+      if (cached && !inWheel) return cached;
+      if (inWheel) mm = mm.clone();
+      const std = mm as THREE.MeshStandardMaterial;
+      if (!std || !("roughness" in std)) return mm;
+      const n = std.name || "";
+      const lum = std.color ? 0.2126 * std.color.r + 0.7152 * std.color.g + 0.0722 * std.color.b : 0.5;
+      let out: THREE.Material = std;
+      const isTire = /tire|rubber_tire/i.test(n);
+      const isGlass = /glass|canopy|visor|windshield/i.test(n) && !/headglass|headlightlens|headlightglass/i.test(n);
+      const isLight = /light|brake|tail|head|amber|reverse|emit|led|lamp|plasma|gauge/i.test(n);
+      const isRotor = /rotor/i.test(n);
+      const isCaliper = /caliper/i.test(n);
+      if (inWheel && isTire) {
+        std.color.setHex(0x191b1f); std.metalness = 0.02; std.roughness = 0.86; std.envMapIntensity = 0.24;
+        if (std.map && lum < 0.05) std.color.setHex(0xffffff);
+      } else if (inWheel && isRotor) {
+        std.metalness = 0.94; std.roughness = 0.3; std.envMapIntensity = 1.15;
+        if (lum < 0.12) std.color.setHex(0x8d949c);
+      } else if (inWheel && !isCaliper && !isLight) {
+        // Felgenkoerper: tiefes dunkles Gunmetal-Felgenbett (Speichen kommen als 3D-Geometrie dazu)
+        if (/carbon/i.test(n)) {
+          std.color.setHex(0x1c2028); std.metalness = 0.6; std.roughness = 0.36;
+        } else if (/panelgap|seam/i.test(n)) {
+          std.color.setHex(0x0a0b0d);
+        } else {
+          std.color.setHex(0x1c2028); std.metalness = 0.86; std.roughness = 0.34;
+        }
+        std.envMapIntensity = 1.1;
+      } else if (!inWheel && isGlass) {
+        const g = toPhysical(std);
+        g.color.setHex(0x0c1420); g.roughness = 0.06; g.metalness = 0.15; g.envMapIntensity = 1.6;
+        g.clearcoat = 1.0; g.clearcoatRoughness = 0.04;
+        zeroT(g);
+        out = g;
+      } else if (!inWheel && !isLight && !isCaliper && (/paint|clearcoat|_coat|crimson|emerald|liquidtitanium|obsidiantitanium|body_orange|graphics_white/i.test(n))) {
+        const p = toPhysical(std);
+        const carbonLook = /carbon/i.test(n);
+        p.metalness = carbonLook ? 0.28 : 0.34;
+        p.roughness = carbonLook ? 0.32 : 0.22;
+        p.clearcoat = carbonLook ? 0.7 : 1.0;
+        p.clearcoatRoughness = carbonLook ? 0.16 : 0.05;
+        p.envMapIntensity = carbonLook ? 0.95 : 1.45;
+        zeroT(p);
+        out = p;
+      } else if (!inWheel && !isLight && /carbon|diffuser|splitter|spoiler|grille|aero/i.test(n) && !/seam/i.test(n)) {
+        std.roughness = 0.36; std.metalness = Math.min(Math.max(std.metalness ?? 0.18, 0.14), 0.22); std.envMapIntensity = 0.96;
+      } else if (!inWheel && !isLight && /chrome|exhaust|titanium|alloy/i.test(n)) {
+        std.metalness = 0.92; std.roughness = 0.22; std.envMapIntensity = 1.2;
+      } else if (!inWheel && !isLight && /plastic|mudflap|rubber|trim|armor/i.test(n) && !/blackgloss/i.test(n)) {
+        std.roughness = Math.max(std.roughness ?? 0.6, 0.62);
+      }
+      converted.set(mm, out);
+      return out;
+    });
+    mesh.material = Array.isArray(mesh.material) ? next : next[0];
+  });
+
+  // Shared paint (ersetzt Lack-Materialien) auf Felix-Clearcoat
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) {
+      const p = m as THREE.MeshPhysicalMaterial;
+      if (p && p.isMeshPhysicalMaterial && /^Mat_(NSX|Bike)_Paint/.test(p.name || "")) {
+        p.metalness = 0.34; p.roughness = 0.22; p.clearcoat = 1.0; p.clearcoatRoughness = 0.05; p.envMapIntensity = 1.45;
+      }
+    }
+  });
+
+  // --- 3D-Speichen, Nabe, Bremsscheibe pro Rad ---
+  const wheels: THREE.Object3D[] = [];
+  root.traverse((o) => {
+    if (/^(wheel_?(fl|fr|rl|rr)|frontwheel|rearwheel)$/i.test(o.name)) wheels.push(o);
+  });
+  const invRoot = root.matrixWorld.clone().invert();
+  const caliperSpots: { c: THREE.Vector3; r: number; side: number; w: THREE.Object3D }[] = [];
+  for (const w of wheels) {
+    // Rad-Bounds in Rad-Lokalraum
+    const invW = w.matrixWorld.clone().invert();
+    const bb = new THREE.Box3();
+    let rimOuter = 0;
+    let tireInner = Infinity;
+    const v = new THREE.Vector3();
+    w.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry) return;
+      if (o !== w && /^(wheel|frontwheel|rearwheel)/i.test(o.name) ) return;
+      const pos = mesh.geometry.getAttribute("position");
+      if (!pos) return;
+      const toW = new THREE.Matrix4().multiplyMatrices(invW, mesh.matrixWorld);
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const groups = mesh.geometry.groups.length && Array.isArray(mesh.material) ? mesh.geometry.groups : null;
+      const idx = mesh.geometry.getIndex();
+      const step = Math.max(1, Math.floor(pos.count / 1500));
+      for (let i = 0; i < pos.count; i += step) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(toW);
+        bb.expandByPoint(v);
+      }
+      void groups; void idx; void mats;
+    });
+    if (bb.isEmpty()) continue;
+    const size = bb.getSize(new THREE.Vector3());
+    // Achse = kleinste Ausdehnung; erwartet X
+    const R = Math.max(size.y, size.z) * 0.5;
+    const halfW = size.x * 0.5;
+    if (!(R > 0.05)) continue;
+    // Reifen-Innenradius ~ Felgenrand: aus Materialnamen
+    w.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry) return;
+      const pos = mesh.geometry.getAttribute("position");
+      const toW = new THREE.Matrix4().multiplyMatrices(invW, mesh.matrixWorld);
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const scan = (start: number, count: number, matIndex: number) => {
+        const nm = (mats[matIndex] as THREE.Material)?.name || "";
+        const tire = /tire/i.test(nm);
+        const index = mesh.geometry.getIndex();
+        for (let k = start; k < start + count; k++) {
+          const vi = index ? index.getX(k) : k;
+          v.fromBufferAttribute(pos, vi).applyMatrix4(toW);
+          const rr = Math.hypot(v.y, v.z);
+          if (tire) tireInner = Math.min(tireInner, rr); else rimOuter = Math.max(rimOuter, rr);
+        }
+      };
+      if (mesh.geometry.groups.length && Array.isArray(mesh.material)) {
+        for (const g of mesh.geometry.groups) scan(g.start, g.count, g.materialIndex ?? 0);
+      } else {
+        const index = mesh.geometry.getIndex();
+        scan(0, index ? index.count : pos.count, 0);
+      }
+    });
+    const rimR = tireInner < Infinity && tireInner > R * 0.4 ? tireInner : (rimOuter > R * 0.4 ? rimOuter : R * 0.68);
+
+    const wc = w.getWorldPosition(new THREE.Vector3()).applyMatrix4(invRoot);
+    const bike = isBike || Math.abs(wc.x) < 0.2;
+    const sides = bike ? [-1, 1] : [wc.x < 0 ? -1 : 1];
+    // Aeusserste Felgen-Ebene je Seite bestimmen, Speichen knapp davor setzen (sonst im Felgenbett versenkt)
+    let rimMaxX = -Infinity, rimMinX = Infinity;
+    w.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry || /^Felix/.test(o.name)) return;
+      const pos = mesh.geometry.getAttribute("position");
+      const toW = new THREE.Matrix4().multiplyMatrices(invW, mesh.matrixWorld);
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const index = mesh.geometry.getIndex();
+      const scan = (start: number, count: number, mi: number) => {
+        if (/tire/i.test((mats[mi] as THREE.Material)?.name || "")) return;
+        for (let k = start; k < start + count; k++) {
+          const vi = index ? index.getX(k) : k;
+          v.fromBufferAttribute(pos, vi).applyMatrix4(toW);
+          if (Math.hypot(v.y, v.z) > rimR * 0.95) continue;
+          rimMaxX = Math.max(rimMaxX, v.x); rimMinX = Math.min(rimMinX, v.x);
+        }
+      };
+      if (mesh.geometry.groups.length && Array.isArray(mesh.material)) {
+        for (const g of mesh.geometry.groups) scan(g.start, g.count, g.materialIndex ?? 0);
+      } else scan(0, index ? index.count : pos.count, 0);
+    });
+    const faceFor = (s: number) => {
+      const outer = s > 0 ? rimMaxX : -rimMinX;
+      const base = Number.isFinite(outer) && outer > 0 ? outer : halfW * 0.8;
+      return Math.min(base + rimR * 0.035, halfW * 1.04);
+    };
+
+    const spokeCount = bike ? 6 : 5;
+    const parts: THREE.BufferGeometry[] = [];
+    for (const s of sides) {
+      for (let k = 0; k < spokeCount; k++) {
+        const a = (k / spokeCount) * Math.PI * 2 + 0.3;
+        const len = rimR * 0.86;
+        const g = new THREE.BoxGeometry(rimR * 0.06, len, rimR * 0.11);
+        g.translate(0, len * 0.5 + rimR * 0.08, 0);
+        g.rotateX(a);
+        g.translate(s * faceFor(s), 0, 0);
+        parts.push(g);
+      }
+    }
+    const spokeGeo = mergeGeometries(parts, false);
+    for (const p of parts) p.dispose();
+    if (spokeGeo) {
+      const spokes = new THREE.Mesh(spokeGeo, felixSpokeMat);
+      spokes.name = "FelixSpokes_" + w.name;
+      spokes.castShadow = false;
+      w.add(spokes);
+    }
+    for (const s of sides) {
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(rimR * 0.17, rimR * 0.17, rimR * 0.05, 14).rotateZ(Math.PI / 2), felixHubMat);
+      hub.position.x = s * (faceFor(s) + rimR * 0.03);
+      hub.name = "FelixHub_" + w.name;
+      w.add(hub);
+      if (!bike) caliperSpots.push({ c: wc.clone(), r: rimR, side: s, w });
+    }
+    void rimOuter;
+  }
+
+  // Bremssaettel: vorhandene behalten, sonst farbige Saettel hinter den Speichen ergaenzen
+  let hasCaliper = false;
+  root.traverse((o) => { if (/^caliper/i.test(o.name)) hasCaliper = true; });
+  if (!hasCaliper && !isBike) {
+    const calMat = new THREE.MeshStandardMaterial({ name: "Mat_Felix_Caliper", color: caliperColor, metalness: 0.35, roughness: 0.32, envMapIntensity: 1.0 });
+    for (const cs of caliperSpots) {
+      const cal = new THREE.Mesh(new THREE.BoxGeometry(cs.r * 0.16, cs.r * 0.62, cs.r * 0.26), calMat);
+      // vor der Achse, leicht oben, hinter der Speichenebene
+      cal.position.set(cs.c.x + cs.side * cs.r * 0.2, cs.c.y + cs.r * 0.2, cs.c.z + cs.r * 0.5);
+      cal.name = "FelixCaliper_" + cs.w.name;
+      root.add(cal);
+    }
+  }
+
+  root.updateMatrixWorld(true);
+}
+
 export async function loadNsx(url: string): Promise<NsxRig> {
   let root: THREE.Group;
   let source: "glb" | "fallback" = "fallback";
@@ -224,6 +584,7 @@ export async function loadNsx(url: string): Promise<NsxRig> {
   };
   const body = findAny(["NSX_Body", "Civic_Body", "Prelude_Body", "Chassis"]) ?? root;
   const isAether = /aether/i.test(url);
+  const isHeroNsx = /apex_na2_coupe|honda_nsx_na2/i.test(url);
   const isDerby = /derby|regera|gemera/i.test(url);
 
   // Lack auf MeshPhysicalMaterial mit Gran-Turismo Two-Layer Clearcoat upgraden (alle Autos)
@@ -291,6 +652,13 @@ export async function loadNsx(url: string): Promise<NsxRig> {
           paint.clearcoat = 0.72;
           paint.clearcoatRoughness = 0.12;
           paint.envMapIntensity = 0.95;
+        } else if (isHeroNsx) {
+          // Felix-Yang Automotive Clearcoat Body Paint: razor-sharp grazing specular highlights
+          paint.metalness = 0.35;
+          paint.roughness = 0.22;
+          paint.clearcoat = 1.0;
+          paint.clearcoatRoughness = 0.05;
+          paint.envMapIntensity = 1.25;
         } else {
           paint.clearcoat = 0.92;
           paint.clearcoatRoughness = 0.105;
@@ -307,8 +675,9 @@ export async function loadNsx(url: string): Promise<NsxRig> {
         const isLight = !isHeadLens && (/light|brake|tail|head|amber|reverse|emit|led/i.test(mname) || /light|brake|tail|head/i.test(mesh.name));
         const isGauge = /gauge|dash/i.test(mname) || /gauge|dash/i.test(mesh.name);
         const isInterior = /interior|trim|seat|steering|alcantara|cockpit|seam/i.test(mname) || /interior|steering/i.test(mesh.name);
-        const isTire = /tire|mudflap|armor/i.test(mname);
-        const isMetalDetail = /rim|chrome|rotor|intercooler|titanium|alloy|caliper|anodized/i.test(mname);
+        const isTire = /tire|mudflap/i.test(mname);
+        const isCarbon = /carbon/i.test(mname);
+        const isMetalDetail = !isCarbon && /rim|chrome|rotor|intercooler|titanium|alloy|caliper|anodized|gunmetal|steelie|steel|armor|mx_dark_chassis/i.test(mname);
 
         if (isHeadLens) {
           const lensMat = new THREE.MeshPhysicalMaterial({
@@ -345,16 +714,39 @@ export async function loadNsx(url: string): Promise<NsxRig> {
           std.emissiveIntensity = 0;
         }
 
-        if (isInterior && !isGauge && !/seatred|typerseat/i.test(mname)) {
-          std.roughness = Math.max(std.roughness ?? 0.84, 0.84);
-          std.metalness = 0.0;
+        if (isHeroNsx && /Mat_NSX_Glass/i.test(mname)) {
+          // Felix-Yang reflective dark tinted automotive glass (0 transmission!)
+          std.color.setHex(0x0c1420);
+          std.roughness = 0.06;
+          std.metalness = 0.15;
+          std.envMapIntensity = 1.6;
+          if (phys.isMeshPhysicalMaterial) {
+            phys.clearcoat = 1.0;
+            phys.clearcoatRoughness = 0.04;
+          }
+        } else if (isInterior && !isGauge && !/seatred|typerseat/i.test(mname)) {
+          std.roughness = isHeroNsx ? 0.86 : Math.max(std.roughness ?? 0.84, 0.84);
+          std.metalness = isHeroNsx ? 0.02 : 0.0;
           std.envMapIntensity = 0.22;
         } else if (isTire) {
-          std.roughness = Math.max(std.roughness ?? 0.85, 0.84);
-          std.metalness = 0.0;
+          std.roughness = isHeroNsx ? 0.86 : Math.max(std.roughness ?? 0.85, 0.84);
+          std.metalness = isHeroNsx ? 0.02 : 0.0;
           std.envMapIntensity = 0.24;
+        } else if (isCarbon) {
+          std.roughness = isHeroNsx ? 0.36 : Math.min(Math.max(std.roughness ?? 0.30, 0.22), 0.36);
+          std.metalness = isHeroNsx ? 0.18 : Math.min(Math.max(std.metalness ?? 0.18, 0.14), 0.28);
+          std.envMapIntensity = 0.96;
+          if (phys.isMeshPhysicalMaterial) {
+            phys.clearcoat = Math.max(phys.clearcoat ?? 0.55, 0.55);
+            phys.clearcoatRoughness = 0.14;
+          }
         } else if (isMetalDetail) {
-          std.envMapIntensity = Math.min(std.envMapIntensity ?? 1.08, 1.08);
+          const isPaintedCaliper = /caliper/i.test(mname);
+          if (!isPaintedCaliper) {
+            std.metalness = isHeroNsx ? 0.92 : Math.max(std.metalness ?? 0.72, 0.68);
+            std.roughness = isHeroNsx ? 0.22 : Math.min(std.roughness ?? 0.32, 0.36);
+          }
+          std.envMapIntensity = isHeroNsx && !isPaintedCaliper ? 1.24 : Math.max(Math.min(std.envMapIntensity ?? 1.08, 1.15), 0.92);
           if (phys.isMeshPhysicalMaterial && phys.clearcoat > 0.3) {
             phys.clearcoatRoughness = Math.max(phys.clearcoatRoughness ?? 0.10, 0.10);
           }
@@ -504,28 +896,35 @@ export async function loadNsx(url: string): Promise<NsxRig> {
   const cockpitX = Math.abs(swWorld.x) > 0.12 ? swWorld.x : 0.34;
   const cockpitY = swWorld.y > 0.45 ? swWorld.y + 0.16 : 0.98;
 
-  // Tiefer, satter Unterboden- + 4-Rad-Kontaktschatten (1 geteilte CanvasTexture, 0 Schattenwurf)
-  {
-    const box = new THREE.Box3().setFromObject(root);
-    const sz = box.getSize(new THREE.Vector3());
-    const ct = box.getCenter(new THREE.Vector3());
-    const shadowGeo = new THREE.PlaneGeometry(Math.max(1.88, sz.x * 1.13), Math.max(4.0, sz.z * 1.09));
-    shadowGeo.rotateX(-Math.PI / 2);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: getContactShadowTex(),
-      transparent: true,
-      opacity: 0.90,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
+  // Slope-aligned 4-tire contact shadow decals + soft tapered underbody shadow
+  attachVehicleContactShadows(root, [wheels.fl, wheels.fr, wheels.rl, wheels.rr], false);
+  if (!isHeroNsx && source === "glb") applyFelixFleetFinish(root, false, /civic|prelude|ek9_hatch|sport_22/i.test(url) ? 0xb3121b : 0xc8102e);
+  if (isHeroNsx && source === "glb") {
+    // LKR-104: Hero-NSX 3D-Speichen hell gebuerstet silber/gunmetal, Felgenbett tief dunkel, rote Saettel bleiben
+    const done = new Set<THREE.Material>();
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const inWheelMesh = wheelAncestor(o, root) !== null || /^Wheel/i.test(o.name) || (o.parent ? /^Wheel/i.test(o.parent.name) : false);
+      for (const m of mats) {
+        const std = m as THREE.MeshStandardMaterial;
+        if (!std || done.has(std) || !("roughness" in std)) continue;
+        done.add(std);
+        const n = std.name || "";
+        if (/Mat_NSX_RimSpoke/i.test(n)) {
+          // Speichen liegen tief im Radhaus-Schatten: helles Silber + sanfter Eigenanteil, damit Speichen & rote Saettel lesbar bleiben
+          std.color.setHex(0xb8c1cd); std.metalness = 0.85; std.roughness = 0.25; std.envMapIntensity = 1.75;
+          std.emissive.setHex(0xaab3c0); std.emissiveIntensity = 0.85;
+          const ph = std as THREE.MeshPhysicalMaterial;
+          if (ph.isMeshPhysicalMaterial) { ph.clearcoat = 0.25; ph.clearcoatRoughness = 0.18; }
+        } else if (/Mat_NSX_Alloy/i.test(n) && inWheelMesh) {
+          std.color.setHex(0xaab3c0); std.metalness = 0.88; std.roughness = 0.24; std.envMapIntensity = 1.6;
+        } else if (/Mat_NSX_DeepWell/i.test(n)) {
+          std.color.setHex(0x1b2028); std.metalness = 0.82; std.roughness = 0.36; std.envMapIntensity = 0.9;
+        }
+      }
     });
-    const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-    shadowMesh.name = "Car_ContactShadow";
-    shadowMesh.position.set(ct.x, 0.014, ct.z);
-    shadowMesh.castShadow = false;
-    shadowMesh.receiveShadow = false;
-    shadowMesh.renderOrder = 1;
-    root.add(shadowMesh);
   }
 
   return { root, body, wheels, calipers, paint, brakeMat, tailMat, headMat, exhausts, steeringWheel, steeringFallback, glassMeshes, cockpitX, cockpitY, source, triangles: countTris(root) };
@@ -585,7 +984,7 @@ export function buildDashCluster(): THREE.Group {
   ctx.strokeStyle = "#ff3a2a"; ctx.lineWidth = 6;
   ctx.beginPath(); ctx.arc(128, 118, 92, Math.PI * 1.69, Math.PI * 1.92); ctx.stroke();
   ctx.fillStyle = "#ffb347"; ctx.font = "bold 22px sans-serif"; ctx.textAlign = "center";
-  ctx.fillText("VTEC", 128, 80);
+  ctx.fillText("APEX", 128, 80);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   const face = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.14), new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.45, roughness: 0.3 }));
@@ -660,28 +1059,14 @@ export async function loadBike(url: string, opts: BikeOptions): Promise<NsxRig> 
 
   // Weicher, satter Unterboden-Kontaktschatten direkt unter dem Motorrad (bleibt am Boden bei Schraeglage)
   root.updateMatrixWorld(true);
-  {
-    const box = new THREE.Box3().setFromObject(root);
-    const sz = box.getSize(new THREE.Vector3());
-    const ct = box.getCenter(new THREE.Vector3());
-    const shadowGeo = new THREE.PlaneGeometry(Math.max(0.88, sz.x * 1.15), Math.max(2.15, sz.z * 1.06));
-    shadowGeo.rotateX(-Math.PI / 2);
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: getContactShadowTex(),
-      transparent: true,
-      opacity: 0.76,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
-    const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-    shadowMesh.name = "Car_ContactShadow";
-    shadowMesh.position.set(ct.x, 0.014, ct.z);
-    shadowMesh.castShadow = false;
-    shadowMesh.receiveShadow = false;
-    shadowMesh.renderOrder = 1;
-    root.add(shadowMesh);
-  }
+  attachVehicleContactShadows(root, [frontWheel, rearWheel].filter(Boolean) as THREE.Object3D[], true);
+  applyFelixFleetFinish(root, true, 0xb3121b);
+
+  // Crisp 3D FPP Handlebar Rig (visible only in Cockpit/FPP cam so rider sees detailed bars, grips, levers & mini-dash!)
+  const fppHandlebar = buildFppHandlebarRig(false);
+  fppHandlebar.position.set(0, opts.cockpitY - 0.24, opts.cockpitZ + 0.50);
+  fppHandlebar.visible = false;
+  body.add(fppHandlebar);
 
   const dummyWheel = () => new THREE.Group();
   const rw = rearWheel ?? dummyWheel();
@@ -711,9 +1096,86 @@ export async function loadBike(url: string, opts: BikeOptions): Promise<NsxRig> 
     isBike: true,
     maxLeanRad: THREE.MathUtils.degToRad(opts.maxLeanDeg),
     handlebar,
+    fppHandlebar,
     frontWheel,
     rearWheel,
     source: "glb",
     triangles: countTris(root),
   };
+}
+
+
+function buildFppHandlebarRig(isScooter: boolean): THREE.Group {
+  const g = new THREE.Group();
+  g.name = isScooter ? "FppScooterHandlebar" : "FppMotoHandlebar";
+  const alloyMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.32, metalness: 0.78 });
+  const gripMat = new THREE.MeshStandardMaterial({ color: 0x181a1f, roughness: 0.86, metalness: 0.06 });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: isScooter ? 0x22d3ee : 0xff6218,
+    roughness: 0.38,
+    metalness: 0.32,
+  });
+  const dashMat = new THREE.MeshStandardMaterial({
+    color: 0x101822,
+    emissive: isScooter ? 0x1ea8c4 : 0xe87a24,
+    emissiveIntensity: 0.45,
+    roughness: 0.22,
+  });
+
+  const barW = isScooter ? 0.54 : 0.78;
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, barW, 10), alloyMat);
+  bar.rotation.z = Math.PI / 2;
+  g.add(bar);
+
+  // Rubber grips left & right
+  const gripGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.135, 10);
+  gripGeo.rotateZ(Math.PI / 2);
+  for (const s of [-1, 1]) {
+    const grip = new THREE.Mesh(gripGeo, gripMat);
+    grip.position.set(s * (barW * 0.5 - 0.065), 0, 0);
+    g.add(grip);
+
+    // Brake/clutch levers ahead of grips
+    const lever = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.018), alloyMat);
+    lever.position.set(s * (barW * 0.5 - 0.13), -0.012, 0.048);
+    lever.rotation.y = s * 0.22;
+    g.add(lever);
+
+    if (!isScooter) {
+      // Cross-Toeff handguards
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.065, 0.022), accentMat);
+      guard.position.set(s * (barW * 0.5 - 0.08), 0.008, 0.085);
+      guard.rotation.y = s * 0.18;
+      g.add(guard);
+    }
+  }
+
+  // Center clamp + mini digital LCD display
+  const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.045, 0.065), alloyMat);
+  clamp.position.set(0, -0.01, 0.01);
+  g.add(clamp);
+
+  const dash = new THREE.Mesh(new THREE.BoxGeometry(isScooter ? 0.08 : 0.13, 0.048, 0.024), dashMat);
+  dash.position.set(0, 0.032, 0.038);
+  dash.rotation.x = -0.52;
+  g.add(dash);
+
+  if (isScooter) {
+    // Vertical brushed-alloy scooter stem descending below bar
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.58, 10), alloyMat);
+    stem.position.set(0, -0.29, 0.04);
+    stem.rotation.x = 0.16;
+    g.add(stem);
+  } else {
+    // Cross-Toeff crossbar pad + front fender tip peeking ahead
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.24, 10), accentMat);
+    pad.rotation.z = Math.PI / 2;
+    pad.position.set(0, 0.026, 0.005);
+    g.add(pad);
+    const fender = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.025, 0.38), accentMat);
+    fender.position.set(0, -0.22, 0.34);
+    fender.rotation.x = 0.14;
+    g.add(fender);
+  }
+  return g;
 }

@@ -1,4 +1,8 @@
+import { createFelixSkyDome } from "./felixSky";
 import * as THREE from "three";
+import { buildVolumetricSpruceGeo, buildOrganicRockClusterGeo, applyNeedleSprayMaterial } from "./volumetricFoliage";
+import { createLiquidWaterMaterial } from "./waterShader";
+import { enhanceMicroRelief } from "./microRelief";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { LoadedAssets, hash2 } from "./assets";
 import { RoadSample, WorldRefs } from "./swissWorld";
@@ -219,8 +223,17 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
   const base = import.meta.env.BASE_URL || "/";
   const samples = buildNordkappSpline();
 
-  // Sky Dome (dithered Golden-Hour Nordic sky, ZERO banding)
-  const sky = buildNordicSkyDome();
+  // Felix-Yang Physical Atmospheric Sky Dome (Nordic Cobalt -> Golden-Peach Horizon + Volumetric Clouds, 1 DC)
+  const sky = createFelixSkyDome({
+    radius: 560,
+    sunDir: new THREE.Vector3(0.68, 0.25, 0.68).normalize(),
+    zenithColor: 0x102854,
+    midSkyColor: 0x3c6496,
+    horizonColor: 0xe8b68c,
+    cloudWarmColor: 0xffe4c4,
+    cloudShadowColor: 0x586b86,
+    cloudCoverage: 0.55,
+  });
   group.add(sky.mesh);
 
   // Shimmering Fjord Water Plane (follows car X/Z so fjord ocean stretches to horizon at 1 Draw Call!)
@@ -263,11 +276,22 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
   waterMap.wrapS = waterMap.wrapT = THREE.RepeatWrapping;
   waterMap.repeat.set(22, 22);
   waterMap.colorSpace = THREE.SRGBColorSpace;
-  const waterMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    map: waterMap,
-    fog: true,
+  const fjordWater = createLiquidWaterMaterial({
+    deepColor: 0x072a38,
+    shallowColor: 0x1d5d6c,
+    sunSpecColor: 0x4a5c68,
+    horizonColor: 0x4a6576,
+    skyZenithColor: 0x24466c,
+    repeat: 28,
+    waveSpeed: 0.042,
+    roughness: 0.72,
+    metalness: 0.0,
+    bumpScale: 0.28,
   });
+  void waterMap;
+  const waterMat = fjordWater.material;
+  waterMat.envMapIntensity = 0.25;
+  waterMat.color.setHex(0x6f8f9a); // dunklere Basis, damit die Fjord-Flaeche nicht Richtung Weiss kippt // ADAS-232: Wasser-Glare daempfen, kein #ffffff-Ausbrennen
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.y = -1.6;
   waterMesh.receiveShadow = true;
@@ -278,12 +302,13 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphaltTex.map,
     bumpMap: asphaltTex.bump,
-    bumpScale: 0.03,
+    bumpScale: 0.048,
     roughness: 0.86,
     metalness: 0.02,
     envMapIntensity: 0.32,
     side: THREE.DoubleSide,
   });
+  enhanceMicroRelief(roadMat, "asphalt", 18, 18, 0.048);
 
   const rockCanvas = document.createElement("canvas");
   rockCanvas.width = 256;
@@ -315,6 +340,7 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
     side: THREE.DoubleSide,
   });
   terrainMat.color.setHex(0x6a727c);
+  enhanceMicroRelief(terrainMat, "rock", 14, 14, 0.28);
 
   const guardMat = new THREE.MeshStandardMaterial({
     color: 0xcbd2da,
@@ -324,17 +350,40 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
 
   // Layered non-cone foliage materials (deep Nordic pine + golden autumn birch + granite rock)
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3828, roughness: 0.92 });
-  const pineMat = new THREE.MeshStandardMaterial({ color: 0x22402b, roughness: 0.84 });
-  const birchMat = new THREE.MeshStandardMaterial({ color: 0xb89638, roughness: 0.80 });
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c626a, roughness: 0.90, metalness: 0.04 });
+  const pineMat = new THREE.MeshStandardMaterial({ color: 0xd8eadc, vertexColors: true, roughness: 0.86 });
+  const birchMat = new THREE.MeshStandardMaterial({ color: 0xe8c45a, vertexColors: true, roughness: 0.82 });
+  applyNeedleSprayMaterial(pineMat);
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: 0xb7c0c8,
+    map: rockTex,
+    bumpMap: rockTex,
+    bumpScale: 0.26,
+    vertexColors: true,
+    roughness: 0.86,
+    metalness: 0.04,
+    emissive: new THREE.Color(0x6d7c8c),
+    emissiveIntensity: 0.18,
+  });
+  if (typeof window !== "undefined") {
+    const cliffLoader = new THREE.TextureLoader();
+    const cliffDiff = cliffLoader.load((import.meta.env.BASE_URL || "/") + "textures/swiss_cliff_diff.jpg");
+    cliffDiff.colorSpace = THREE.SRGBColorSpace;
+    cliffDiff.wrapS = cliffDiff.wrapT = THREE.RepeatWrapping;
+    cliffDiff.repeat.set(2, 2);
+    const cliffNor = cliffLoader.load((import.meta.env.BASE_URL || "/") + "textures/swiss_cliff_nor.jpg");
+    cliffNor.wrapS = cliffNor.wrapT = THREE.RepeatWrapping;
+    cliffNor.repeat.set(2, 2);
+    rockMat.map = cliffDiff;
+    rockMat.normalMap = cliffNor;
+    rockMat.normalScale = new THREE.Vector2(0.65, 0.65);
+    rockMat.needsUpdate = true;
+  }
 
-  // Multi-tiered organic cluster geometries (NOT single cones!)
-  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.32, 3.8, 6);
-  trunkGeo.translate(0, 1.9, 0);
-  const foliageGeo = new THREE.IcosahedronGeometry(2.1, 1);
-  foliageGeo.scale(1.1, 1.35, 1.0);
-  foliageGeo.translate(0, 4.4, 0);
-  const rockGeo = new THREE.DodecahedronGeometry(1.0, 0);
+  // Volumetric 3D multi-tier Nordic conifers & fractured granite boulder clusters (ZERO raw icosahedron/dodecahedron!)
+  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.30, 3.6, 5);
+  trunkGeo.translate(0, 1.8, 0);
+  const foliageGeo = buildVolumetricSpruceGeo(6.4, 2.05, [0.22, 0.40, 0.26], 4);
+  const rockGeo = buildOrganicRockClusterGeo(1.0, [0.58, 0.61, 0.66], false);
 
   // Build 40 streamed chunks (each 200 m = 20 samples)
   const CHUNK_COUNT = Math.ceil(STAGE_LEN / CHUNK_LEN);
@@ -386,7 +435,8 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
 
       if (k < segs) {
         const a = k * 2;
-        rIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+        // Front faces UP (previous order pointed down -> DoubleSide flipped normals -> black underside look)
+        rIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
       }
 
       // Terrain cross-section vertices
@@ -581,6 +631,8 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
     }),
   );
   startBanner.position.set(0, 7.65, -2.35);
+  // Face the chase camera behind the car so "START · NORDKAPP" reads left-to-right (not mirrored)
+  startBanner.rotation.y = Math.PI;
   startLightsGroup.add(startBanner);
   group.add(startLightsGroup);
 
@@ -678,10 +730,133 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
           }
         }
       });
+      // ADAS-232: dunkle Gantry-Teile (Stahl/Granit/Beton) auf gebuersteten Schiefer-Stahl aufhellen,
+      // damit kein pechschwarzer Block mehr vor der Bruecke steht.
+      clone.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        const lifted = mats.map((mat) => {
+          const std = mat as THREE.MeshStandardMaterial;
+          if (!/Steel|Granite|Concrete/i.test(std.name || "")) return mat;
+          const slate = std.clone();
+          slate.color.setHex(0x5c6878);
+          slate.metalness = 0.65;
+          slate.roughness = 0.36;
+          slate.emissive = new THREE.Color(0x16202e);
+          slate.emissiveIntensity = 0.6;
+          slate.map = null;
+          slate.bumpMap = null;
+          slate.needsUpdate = true;
+          return slate;
+        });
+        m.material = Array.isArray(m.material) ? lifted : lifted[0];
+      });
+      if (ms === gantryMarks[0]) {
+        // Start gantry: the GLB splits primitives into meshes named StageFjordGantryMesh_N,
+        // so the stray black blocks are identified by material name Mat_Gantry_Granite.
+        const granite: THREE.Object3D[] = [];
+        clone.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          const byMat = mats.some((mat) => /Granite/i.test((mat && mat.name) || ""));
+          if (byMat || /Granite/i.test(o.name || "")) granite.push(o);
+        });
+        for (const g of granite) g.parent?.remove(g);
+      }
       group.add(clone);
       streamedLandmarks.push({ obj: clone, s: ms });
     }
   });
+
+  // Poly-Haven-Felsen und SimReady-Kegel/Faesser am Start- und Brueckenbereich.
+  if (typeof window !== "undefined") {
+    const placeNordProp = (file: string, spots: { x: number; y: number; z: number; rot: number; s: number }[], name: string, targetHeight: number) => {
+      if (!spots.length) return;
+      loader.load(base + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          if (phys.isMeshStandardMaterial) phys.roughness = Math.max(phys.roughness, 0.72);
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, sp.y - 0.05, sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = name + "_" + pi;
+          group.add(im);
+        });
+      });
+    };
+    const rockA: { x: number; y: number; z: number; rot: number; s: number }[] = [];
+    const rockB: { x: number; y: number; z: number; rot: number; s: number }[] = [];
+    const cones: { x: number; y: number; z: number; rot: number; s: number }[] = [];
+    const barrels: { x: number; y: number; z: number; rot: number; s: number }[] = [];
+    const marks = [8, 28, 48, 78, 108, 132, 156, 188];
+    marks.forEach((sm, i) => {
+      const sp = sampleAtS(sm);
+      const side = i % 2 === 0 ? 1 : -1;
+      const lat = ROAD_HALF_W + 6.5 + (i % 3) * 1.8;
+      const rock = { x: sp.x + sp.nx * side * lat, y: sp.y, z: sp.z + sp.nz * side * lat, rot: Math.atan2(sp.tx, sp.tz) + i * 0.5, s: 1.4 + (i % 3) * 0.3 };
+      if (i % 2 === 0) rockA.push(rock); else rockB.push(rock);
+      cones.push({ x: sp.x + sp.nx * side * (ROAD_HALF_W + 2.4), y: sp.y, z: sp.z + sp.nz * side * (ROAD_HALF_W + 2.4), rot: Math.atan2(sp.tx, sp.tz), s: 1 });
+      if (i % 2 === 1) barrels.push({ x: sp.x - sp.nx * side * (ROAD_HALF_W + 3.3), y: sp.y, z: sp.z - sp.nz * side * (ROAD_HALF_W + 3.3), rot: Math.atan2(sp.tx, sp.tz), s: 1 });
+    });
+    placeNordProp("ph_rock_07_cc0.glb", rockA, "NordkappRock07", 2.2);
+    placeNordProp("ph_rock_09_cc0.glb", rockB, "NordkappRock09", 2.6);
+    placeNordProp("simready_cone.glb", cones.slice(0, 6), "NordkappCone", 0.72);
+    placeNordProp("simready_barrel.glb", barrels.slice(0, 4), "NordkappBarrel", 0.95);
+  }
+
+  // Start apron: extend the asphalt 26 m BEHIND the start line (s = 0) so the chase camera
+  // and the car's rear sit over solid road deck, never over open fjord water.
+  {
+    const s0 = samples[0];
+    const apronLen = 26;
+    const hw = ROAD_HALF_W;
+    const bx = s0.x - s0.tx * apronLen;
+    const bz = s0.z - s0.tz * apronLen;
+    const y = s0.y + 0.02;
+    const pos = new Float32Array([
+      bx - s0.nx * hw, y, bz - s0.nz * hw,
+      bx + s0.nx * hw, y, bz + s0.nz * hw,
+      s0.x - s0.nx * hw, y, s0.z - s0.nz * hw,
+      s0.x + s0.nx * hw, y, s0.z + s0.nz * hw,
+    ]);
+    const uv = new Float32Array([0, -apronLen / 18, 1, -apronLen / 18, 0, 0, 1, 0]);
+    const nrm = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(nrm, 3));
+    g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    // upward winding (same convention as the corrected road ribbon)
+    g.setIndex([0, 1, 2, 1, 3, 2]);
+    const apron = new THREE.Mesh(g, roadMat);
+    apron.name = "NordkappStartApron";
+    apron.receiveShadow = true;
+    group.add(apron);
+  }
 
   // Fast local-window nearest spline lookup (Zero-GC!)
   let lastHintIdx = 0;
@@ -784,7 +959,8 @@ export function buildStageNordkappFjord(_assets: LoadedAssets): StageWorldRefs {
     lampHeadMaterial,
     lampGlows,
     grassUniforms,
-    update: (_dt: number, carPos: THREE.Vector3) => {
+    update: (dt: number, carPos: THREE.Vector3) => {
+      fjordWater.update(dt);
       sky.mesh.position.set(carPos.x, 0, carPos.z);
       waterMesh.position.set(carPos.x, -1.6, carPos.z);
       const { idx } = nearestSample(carPos.x, carPos.z);

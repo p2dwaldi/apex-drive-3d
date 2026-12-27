@@ -1,3 +1,4 @@
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -1098,11 +1099,11 @@ export function buildEndlessStreetCruise(
     aoMap: asphaltPBR.aoMap,
     aoMapIntensity: 0.72,
     roughnessMap: asphaltPBR.roughnessMap,
-    roughness: 0.34,
-    metalness: 0.08,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 1.45,
+    roughness: 0.81,
+    metalness: 0.02,
+    clearcoat: 0.06,
+    clearcoatRoughness: 0.45,
+    envMapIntensity: 0.30,
   });
 
   const terrainMat = new THREE.MeshStandardMaterial({
@@ -1273,6 +1274,79 @@ export function buildEndlessStreetCruise(
 
   syncChunks(0);
 
+
+  // ADAS-233 Felix-Push: vorgefertigte Poly-Haven-CC0- / NVIDIA-SimReady-Props (CC-BY-4.0) + volumetrische 3D-Fichten, instanziiert.
+  if (typeof window !== "undefined") {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    type PropSpot = { x: number; y: number; z: number; rot: number; s: number };
+    const placeFelixProp = (file: string, spots: PropSpot[], name: string, targetHeight: number, foliage = false) => {
+      if (!spots.length) return;
+      propLoader.load(propBase + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          if (phys.isMeshStandardMaterial && !foliage) phys.roughness = Math.max(phys.roughness, 0.62);
+          if (foliage || mat.transparent || mat.alphaTest > 0) {
+            mat.alphaTest = 0.45;
+            mat.depthWrite = true;
+            mat.transparent = false;
+            mat.side = THREE.DoubleSide;
+          }
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          geo.translate(0, -box.min.y, 0);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, sp.y - (foliage ? 0.15 : 0.03), sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = name + "_" + pi;
+          group.add(im);
+        });
+      });
+    };
+
+    const roadSpot = (z: number, side: number, lat: number, rot = 0, s = 1): PropSpot => {
+      const cx = math.centerX(z);
+      const dx = math.centerDX(z);
+      const l = Math.hypot(dx, 1);
+      const x = cx + (side * lat) / l;
+      const zz = z - (side * lat * dx) / l;
+      return { x, y: math.heightAt(x, zz), z: zz, rot: Math.atan2(dx, 1) + rot, s };
+    };
+
+    const HW = roadHalfW;
+    const cones = [roadSpot(34, 1, HW + 1.6), roadSpot(37, 1, HW + 1.6), roadSpot(40, 1, HW + 1.6), roadSpot(58, -1, HW + 1.6)];
+    const barrels = [roadSpot(32, 1, HW + 2.8, 0.4), roadSpot(32.9, 1, HW + 3.7, 1.1), roadSpot(60, -1, HW + 2.8, 0.2)];
+    const spruces = [roadSpot(46, -1, HW + 12.0, 0.5, 1.0), roadSpot(72, 1, HW + 14.0, 1.4, 1.1), roadSpot(90, -1, HW + 13.0, 2.2, 0.95)];
+    placeFelixProp("simready_cone.glb", cones, "StreetCone", 0.72);
+    placeFelixProp("simready_barrel.glb", barrels, "StreetBarrel", 0.95);
+    placeFelixProp("tree_alpine_spruce_aaa.glb", spruces, "StreetSpruceGlb", 11.0, true);
+    const felixFill = new THREE.HemisphereLight(0x8fa6cc, 0x3a465c, 0.32);
+    felixFill.name = "StreetFelixCoolFill";
+    group.add(felixFill);
+
+  }
+
   const mkSpawn = (z: number): { pos: THREE.Vector3; heading: number } => {
     const cx = math.centerX(z);
     const dx = math.centerDX(z);
@@ -1305,8 +1379,9 @@ export function buildEndlessStreetCruise(
     skyDome.position.set(carPos.x, carPos.y * 0.2, carPos.z);
     // Modulate wet asphalt reflection with PostPipeline wetness uniform
     const w = clamp(wetUniforms.uWetness.value, 0, 1);
-    roadMat.clearcoat = 0.25 + w * 0.65;
-    roadMat.roughness = 0.52 - w * 0.28;
+    // ADAS-233: feucht-matter Asphalt statt Folien-Glanz
+    roadMat.clearcoat = Math.min(0.08, 0.05 + w * 0.03);
+    roadMat.roughness = 0.82 - w * 0.04;
     // Clamp emissive <= 0.45 even if PostPipeline pushes lamp intensity higher
     if (warmGlowMat.emissiveIntensity > 0.45) warmGlowMat.emissiveIntensity = 0.45;
     stats.playerS = carPos.z;

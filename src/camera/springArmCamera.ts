@@ -5,6 +5,10 @@ export type CamMode = "Cockpit" | "Motorhaube" | "Verfolger Nah" | "Verfolger Fe
 export const CAM_LABEL: Record<CamMode, string> = {
   Cockpit: "Cockpit", Motorhaube: "Motorhaube", "Verfolger Nah": "Verfolger Nah", "Verfolger Fern": "Verfolger Fern", Showcase: "Showcase",
 };
+export function getCamLabel(mode: CamMode, isBike?: boolean): string {
+  if (isBike && (mode === "Cockpit" || mode === "Motorhaube")) return "Lenker-Cam";
+  return CAM_LABEL[mode];
+}
 const CYCLE: CamMode[] = ["Cockpit", "Motorhaube", "Verfolger Nah", "Verfolger Fern"];
 
 export class SpringArmCamera {
@@ -22,6 +26,7 @@ export class SpringArmCamera {
   showcaseHeight = 1.5;
   showcaseTargetY = 0.55;
   showcaseFov = 38;
+  showcaseLateralOffset = 0;
   private tA = new THREE.Vector3();
   private tB = new THREE.Vector3();
   private tgt = new THREE.Vector3();
@@ -48,7 +53,8 @@ export class SpringArmCamera {
   }
 
   update(dt: number, carPos: THREE.Vector3, heading: number, speedKmh: number, driftAngleDeg: number, groundAt: (x: number, z: number) => number, _time: number,
-    bodyPitch = 0, bodyRoll = 0, cockpitX = 0.34, cockpitY = 0.98, cockpitZ = -0.30, cockpitLookY = 0.62, hoodY = 1.10, hoodZ = 0.88, chaseDistScale = 1.0) {
+    bodyPitch = 0, bodyRoll = 0, cockpitX = 0.34, cockpitY = 0.98, cockpitZ = -0.30, cockpitLookY = 0.62, hoodY = 1.10, hoodZ = 0.88, chaseDistScale = 1.0,
+    fppOpts?: { isBike?: boolean; slopePitch?: number; suspDip?: number; dirtVib?: number }) {
     const cam = this.camera;
     const sp = Math.min(1, speedKmh / 240);
     const fx = Math.sin(heading), fz = Math.cos(heading);
@@ -56,23 +62,46 @@ export class SpringArmCamera {
 
     if (this.mode === "Showcase") {
       const a = this.showcaseAngle;
-      cam.position.set(carPos.x + Math.sin(heading + a) * this.showcaseDist, carPos.y + this.showcaseHeight, carPos.z + Math.cos(heading + a) * this.showcaseDist);
-      cam.lookAt(carPos.x, carPos.y + this.showcaseTargetY, carPos.z);
+      const cx = carPos.x + Math.sin(heading + a) * this.showcaseDist;
+      const cy = carPos.y + this.showcaseHeight;
+      const cz = carPos.z + Math.cos(heading + a) * this.showcaseDist;
+      cam.position.set(cx, cy, cz);
+      // Compute camera-right horizontal vector so negative lateralOffset shifts lookAt LEFT -> car appears cleanly on RIGHT half (~68-73% X)!
+      const lookDx = carPos.x - cx;
+      const lookDz = carPos.z - cz;
+      const lookLen = Math.hypot(lookDx, lookDz) || 1;
+      const camRightX = -lookDz / lookLen;
+      const camRightZ = lookDx / lookLen;
+      cam.lookAt(
+        carPos.x + camRightX * this.showcaseLateralOffset,
+        carPos.y + this.showcaseTargetY,
+        carPos.z + camRightZ * this.showcaseLateralOffset,
+      );
       if (Math.abs(cam.fov - this.showcaseFov) > 0.01) { cam.fov = this.showcaseFov; cam.updateProjectionMatrix(); }
       this.initialized = false;
       return;
     }
 
     if (this.mode === "Cockpit") {
-      // Fahrer-Augenhoehe, Blick ueber Armaturenbrett/Lenkrad oder Motorrad-Lenker
-      const leanLat = -Math.sin(bodyRoll) * cockpitY * 0.45;
-      const ex = cockpitX + leanLat, ey = cockpitY * Math.cos(bodyRoll * 0.45), ez = cockpitZ;
+      // Fahrer-Augenhoehe: Auto-Cockpit ODER 2-Rad Action-Cam FPP ueber realem 3D-Lenker!
+      const isBikeFpp = Boolean(fppOpts?.isBike);
+      const suspDip = fppOpts?.suspDip ?? 0;
+      const dirtVib = isBikeFpp ? (fppOpts?.dirtVib ?? 0) * Math.min(1, speedKmh / 45) : 0;
+      const vibX = dirtVib * Math.sin(_time * 41.0) * 0.008;
+      const vibY = dirtVib * Math.cos(_time * 53.0) * 0.009;
+      const leanLat = -Math.sin(bodyRoll) * cockpitY * (isBikeFpp ? 0.36 : 0.45);
+      const ex = cockpitX + leanLat + vibX;
+      const ey = cockpitY * Math.cos(bodyRoll * 0.45) + suspDip * 0.65 + vibY;
+      const ez = cockpitZ;
       cam.position.set(carPos.x + rx * ex + fx * ez, carPos.y + ey - bodyPitch * ez, carPos.z + rz * ex + fz * ez);
-      const look = this.lk.set(carPos.x + rx * ex + fx * 30, carPos.y + cockpitLookY - bodyPitch * 30, carPos.z + rz * ex + fz * 30);
+      const lookPitch = isBikeFpp ? bodyPitch * 0.72 : bodyPitch;
+      const look = this.lk.set(carPos.x + rx * ex + fx * 30, carPos.y + cockpitLookY + suspDip * 0.4 - lookPitch * 30, carPos.z + rz * ex + fz * 30);
       cam.up.set(Math.sin(bodyRoll) * rx, Math.cos(bodyRoll), Math.sin(bodyRoll) * rz);
       cam.lookAt(look);
       cam.up.set(0, 1, 0);
-      this.fov += (68 + sp * 8 - this.fov) * Math.min(1, dt * 3);
+      const slopeFovBoost = isBikeFpp ? Math.max(0, (fppOpts?.slopePitch ?? 0) * 42) : 0;
+      const targetFov = isBikeFpp ? (80 + sp * 11 + slopeFovBoost) : (68 + sp * 8);
+      this.fov = !this.initialized ? targetFov : this.fov + (targetFov - this.fov) * Math.min(1, dt * 4);
       this.initialized = false;
     } else if (this.mode === "Motorhaube") {
       cam.position.set(carPos.x + fx * hoodZ, carPos.y + hoodY, carPos.z + fz * hoodZ);

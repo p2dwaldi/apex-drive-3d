@@ -1,4 +1,8 @@
+import { createFelixSkyDome } from "./felixSky";
+import { createLiquidWaterMaterial } from "./waterShader";
+import { enhanceMicroRelief } from "./microRelief";
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 /**
@@ -1297,6 +1301,7 @@ export function buildEndlessAmalfiCoast(
     envMapIntensity: 0.28,
   });
 
+  enhanceMicroRelief(roadMat, "asphalt", 16, 16, 0.04);
   const stoneCliffMat = new THREE.MeshStandardMaterial({
     map: limestonePBR.map,
     vertexColors: true,
@@ -1313,6 +1318,27 @@ export function buildEndlessAmalfiCoast(
     polygonOffsetUnits: 1.0,
     side: THREE.DoubleSide,
   });
+  // ADAS-232: echte Poly-Haven/Swiss-Cliff-Fels-PBR (512er) auf der Kuesten-Felswand statt glatter Streifen.
+  if (typeof window !== "undefined") {
+    const cliffBase = import.meta.env.BASE_URL ?? "/";
+    const cliffLoader = new THREE.TextureLoader();
+    const cliffDiff = cliffLoader.load(cliffBase + "textures/swiss_cliff_diff.jpg");
+    cliffDiff.colorSpace = THREE.SRGBColorSpace;
+    const cliffNor = cliffLoader.load(cliffBase + "textures/swiss_cliff_nor.jpg");
+    const cliffArm = cliffLoader.load(cliffBase + "textures/swiss_cliff_arm.jpg");
+    for (const t of [cliffDiff, cliffNor, cliffArm]) {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(2.2, 2.2);
+      t.anisotropy = 4;
+      ownedTextures.push(t);
+    }
+    stoneCliffMat.map = cliffDiff;
+    stoneCliffMat.normalMap = cliffNor;
+    stoneCliffMat.normalScale = new THREE.Vector2(1.35, 1.35);
+    stoneCliffMat.aoMap = cliffArm;
+    stoneCliffMat.roughnessMap = cliffArm;
+    stoneCliffMat.needsUpdate = true;
+  }
 
   const foliageMat = new THREE.MeshStandardMaterial({
     map: foliageTex,
@@ -1333,69 +1359,37 @@ export function buildEndlessAmalfiCoast(
 
   // --- Global Persistent Environment Meshes (4 DC total) ---
 
-  const skyGeo = new THREE.SphereGeometry(920, 28, 16);
-  const skyMat = new THREE.MeshBasicMaterial({
-    map: skyTex,
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
+  const felixSky = createFelixSkyDome({
+    radius: 920,
+    sunDir: new THREE.Vector3(0.76, 0.24, -0.60).normalize(),
+    zenithColor: 0x102c60,
+    midSkyColor: 0x426ea8,
+    horizonColor: 0xeeb98c,
+    cloudWarmColor: 0xffe6c4,
+    cloudShadowColor: 0x62728e,
+    cloudCoverage: 0.50,
   });
-  const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  const skyGeo = felixSky.geometry;
+  const skyMat = felixSky.material;
+  const skyDome = felixSky.mesh;
   skyDome.name = "AmalfiSunsetSkyDome";
   group.add(skyDome);
 
   // Shimmering golden-hour turquoise Mediterranean sea (alpha-blended reflective, 0 transmission!)
   const seaGeo = new THREE.PlaneGeometry(1800, 1800, 1, 1);
   seaGeo.rotateX(-Math.PI / 2);
-  const seaMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uNormal: { value: seaNormalTex },
-      fogColor: { value: new THREE.Color(0xe3b18c) },
-      fogDensity: { value: 0.00145 },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vWorld;
-      #include <fog_pars_vertex>
-      void main() {
-        vUv = uv;
-        vec4 world = modelMatrix * vec4(position, 1.0);
-        vWorld = world.xyz;
-        vec4 mvPosition = viewMatrix * world;
-        gl_Position = projectionMatrix * mvPosition;
-        #include <fog_vertex>
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      uniform sampler2D uNormal;
-      varying vec2 vUv;
-      varying vec3 vWorld;
-      #include <fog_pars_fragment>
-      void main() {
-        vec2 uvA = vUv * 18.0 + vec2(uTime * 0.018, uTime * 0.012);
-        vec2 uvB = vUv * 31.0 - vec2(uTime * 0.011, uTime * 0.016);
-        vec3 n1 = texture2D(uNormal, uvA).xyz * 2.0 - 1.0;
-        vec3 n2 = texture2D(uNormal, uvB).xyz * 2.0 - 1.0;
-        vec3 n = normalize(vec3(n1.x + n2.x * 0.55, 1.0, n1.y + n2.y * 0.55));
-        vec3 viewDir = normalize(cameraPosition - vWorld);
-        float fres = pow(1.0 - clamp(dot(n, viewDir), 0.0, 1.0), 3.0);
-        vec3 deep = vec3(0.015, 0.16, 0.28);
-        vec3 turquoise = vec3(0.02, 0.42, 0.48);
-        vec3 col = mix(deep, turquoise, 0.45 + 0.25 * n.x);
-        vec3 sunset = vec3(1.0, 0.72, 0.38);
-        col = mix(col, sunset, fres * 0.55);
-        float sparkle = pow(max(dot(reflect(-viewDir, n), normalize(vec3(-0.45, 0.55, 0.25))), 0.0), 48.0);
-        col += sunset * sparkle * 0.35;
-        gl_FragColor = vec4(col, 1.0);
-        #include <fog_fragment>
-      }
-    `,
-    fog: true,
-    transparent: false,
-    depthWrite: true,
+  const amalfiWater = createLiquidWaterMaterial({
+    deepColor: 0x0b4876,
+    shallowColor: 0x289fb6,
+    sunSpecColor: 0xffe4b8,
+    repeat: 32,
+    waveSpeed: 0.048,
+    roughness: 0.15,
+    metalness: 0.18,
+    bumpScale: 0.26,
   });
+  ownedTextures.push(...amalfiWater.textures);
+  const seaMat = amalfiWater.material;
   const seaMesh = new THREE.Mesh(seaGeo, seaMat);
   seaMesh.name = "MediterraneanSea";
   seaMesh.position.set(420, SEA_LEVEL_Y, 0);
@@ -1534,6 +1528,88 @@ export function buildEndlessAmalfiCoast(
   // Initialize starting 12-chunk window around z = 0
   syncWindow(0);
 
+  // ADAS-232 Felix-Push: Poly-Haven-Felsen, SimReady-Props und volumetrische 3D-Fichten an der Kueste (Landseite).
+  if (typeof window !== "undefined" && road.length > 8) {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    type PropSpot = { x: number; z: number; rot: number; s: number };
+    const placeFelixProp = (file: string, spots: PropSpot[], name: string, targetHeight: number, needleAware = false) => {
+      if (!spots.length) return;
+      propLoader.load(propBase + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const needle = needleAware && (/needle|leaf|foliage/i.test(srcMat.name || "") || srcMat.transparent || srcMat.alphaTest > 0);
+          if (needle) {
+            mat.alphaTest = 0.45;
+            mat.transparent = false;
+            mat.depthWrite = true;
+            mat.side = THREE.DoubleSide;
+          }
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          geo.translate(0, -box.min.y, 0);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, math.heightAt(sp.x, sp.z) - 0.1, sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.frustumCulled = false;
+          im.name = name + "_" + pi;
+          group.add(im);
+        });
+      });
+    };
+    const rockA: PropSpot[] = [];
+    const rockB: PropSpot[] = [];
+    const spruces: PropSpot[] = [];
+    const cones: PropSpot[] = [];
+    const barrels: PropSpot[] = [];
+    const nR = road.length;
+    // Landseite = negative Laterale (u < 0)
+    [6, 22, 40, 60, 82, 104].forEach((k, i) => {
+      const r = road[Math.min(nR - 1, k)];
+      const lat = -(roadHalfW + 3.4 + (i % 3) * 1.6);
+      const spot = { x: r.x + r.nx * lat, z: r.z + r.nz * lat, rot: i * 0.9, s: 1.0 + (i % 3) * 0.2 };
+      if (i % 2 === 0) rockA.push(spot); else rockB.push(spot);
+    });
+    [12, 30, 50, 72, 94, 116].forEach((k, i) => {
+      const r = road[Math.min(nR - 1, k)];
+      const lat = -(roadHalfW + 7.5 + (i % 2) * 3.0);
+      spruces.push({ x: r.x + r.nx * lat, z: r.z + r.nz * lat, rot: i * 1.3, s: 0.8 + (i % 3) * 0.08 });
+    });
+    [2, 5, 8, 11].forEach((k, i) => {
+      const r = road[Math.min(nR - 1, k)];
+      const lat = -(roadHalfW + 1.9);
+      cones.push({ x: r.x + r.nx * lat, z: r.z + r.nz * lat, rot: 0, s: 1 });
+      if (i % 2 === 1) barrels.push({ x: r.x + r.nx * (lat - 1.4), z: r.z + r.nz * (lat - 1.4), rot: 0.4, s: 1 });
+    });
+    placeFelixProp("ph_rock_07_cc0.glb", rockA, "AmalfiRock07", 2.0);
+    placeFelixProp("ph_rock_09_cc0.glb", rockB, "AmalfiRock09", 2.4);
+    placeFelixProp("tree_alpine_spruce_aaa.glb", spruces, "AmalfiSpruceGlb", 11.0, true);
+    placeFelixProp("simready_cone.glb", cones, "AmalfiCone", 0.72);
+    placeFelixProp("simready_barrel.glb", barrels, "AmalfiBarrel", 0.95);
+  }
+
+
   const roadDistance = (x: number, z: number): { d: number; idx: number } => {
     const info = math.sampleRoad(x, z);
     let bestIdx = 0;
@@ -1577,10 +1653,9 @@ export function buildEndlessAmalfiCoast(
     seaMesh.position.set(carPos.x + 420, SEA_LEVEL_Y, carPos.z);
     isletsMesh.position.set(carPos.x, 0, carPos.z);
 
-    // Gentle Mediterranean wave shimmer
-    seaNormalTex.offset.set((elapsed * 0.018) % 1, (elapsed * 0.012) % 1);
-    const seaUniforms = (seaMat as THREE.ShaderMaterial).uniforms;
-    if (seaUniforms && seaUniforms.uTime) seaUniforms.uTime.value = elapsed;
+    // Animated liquid Mediterranean wave shimmer
+    amalfiWater.update(dt);
+    void seaNormalTex;
   };
 
   const applyBiomeEnvironment = async (

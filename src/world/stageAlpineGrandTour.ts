@@ -1,7 +1,11 @@
+import { createFelixSkyDome } from "./felixSky";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { buildRoadsidePolish } from "./grovescapeRoadside";
+import { buildVolumetricSpruceGeo, buildAlpineRidgePeakGeo, applyNeedleSprayMaterial } from "./volumetricFoliage";
+import { buildPooledStageGrassField } from "./grassField";
+import { enhanceMicroRelief } from "./microRelief";
 
 /**
  * Gotthard-Klausen Grand Tour — Handcrafted Non-Generative 8.5 km (8,500 m)
@@ -193,9 +197,9 @@ export const STAGE_SECTORS: readonly StageSectorDef[] = [
 ] as const;
 
 const HERO_ASSET_FILES: Record<StageHeroAssetKey, string> = {
-  startFinishGantry:   "prop_gt7_start_finish_gantry_aaa.glb",
-  stoneArchViaduct:    "prop_gt7_stone_arch_viaduct_aaa.glb",
-  alpineChaletPaddock: "prop_gt7_alpine_chalet_paddock_aaa.glb",
+  startFinishGantry:   "prop_apex_start_finish_gantry_aaa.glb",
+  stoneArchViaduct:    "prop_apex_stone_arch_viaduct_aaa.glb",
+  alpineChaletPaddock: "prop_apex_alpine_chalet_paddock_aaa.glb",
 };
 
 // ---------------------------------------------------------------------------
@@ -969,6 +973,9 @@ export function createStageAlpineGrandTour(
     emissiveIntensity: 0,
   }));
 
+  enhanceMicroRelief(asphaltMat, "asphalt", 18, 18, 0.068);
+  enhanceMicroRelief(stoneWallMat, "rock", 12, 12, 0.22);
+
   const terrainMat = trackMat(new THREE.MeshStandardMaterial({
     vertexColors: true,
     aoMap: tex.stoneAO,
@@ -977,6 +984,7 @@ export function createStageAlpineGrandTour(
     metalness: 0.02,
     emissiveIntensity: 0,
   }));
+  enhanceMicroRelief(terrainMat, "rock", 16, 16, 0.24);
 
   const mountainMat = trackMat(new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -986,9 +994,24 @@ export function createStageAlpineGrandTour(
     metalness: 0.02,
     flatShading: false,
     emissive: new THREE.Color(0x8ea0b4),
-    emissiveIntensity: 0.16,
+    emissiveIntensity: 0.28,
     side: THREE.DoubleSide,
   }));
+  if (typeof window !== "undefined") {
+    const cliffBase = import.meta.env.BASE_URL ?? "/";
+    const cliffLoader = new THREE.TextureLoader();
+    const cliffDiff = cliffLoader.load(`${cliffBase}textures/swiss_cliff_diff.jpg`);
+    cliffDiff.colorSpace = THREE.SRGBColorSpace;
+    cliffDiff.wrapS = cliffDiff.wrapT = THREE.RepeatWrapping;
+    cliffDiff.repeat.set(3, 3);
+    const cliffNor = cliffLoader.load(`${cliffBase}textures/swiss_cliff_nor.jpg`);
+    cliffNor.wrapS = cliffNor.wrapT = THREE.RepeatWrapping;
+    cliffNor.repeat.set(3, 3);
+    mountainMat.map = cliffDiff;
+    mountainMat.normalMap = cliffNor;
+    mountainMat.normalScale = new THREE.Vector2(0.7, 0.7);
+    mountainMat.needsUpdate = true;
+  }
 
   const pineBarkMat = trackMat(new THREE.MeshStandardMaterial({
     color: 0x4b3624,
@@ -1000,16 +1023,11 @@ export function createStageAlpineGrandTour(
   }));
 
   const pineFoliageMat = trackMat(new THREE.MeshStandardMaterial({
-    map: tex.pineColorMap,
-    alphaMap: tex.pineAlphaMap,
-    alphaTest: 0.42,
-    aoMap: tex.stoneAO,
-    aoMapIntensity: 0.6,
-    roughness: 0.78,
+    vertexColors: true,
+    roughness: 0.88,
     metalness: 0.0,
-    side: THREE.DoubleSide,
-    emissiveIntensity: 0,
   }));
+  applyNeedleSprayMaterial(pineFoliageMat);
 
   const lakeMat = trackMat(new THREE.MeshStandardMaterial({
     color: 0x16788e,
@@ -1164,31 +1182,11 @@ export function createStageAlpineGrandTour(
   // -------------------------------------------------------------------------
   // Sculpted 3D Snow-Dusted Alpine Peaks (InstancedMesh)
   // -------------------------------------------------------------------------
-  const makeAlpinePeakGeo = (): THREE.BufferGeometry => {
-    const geo = new THREE.ConeGeometry(1, 1, 7, 4, false);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    const cols = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i);
-      const y = pos.getY(i) + 0.5;
-      let z = pos.getZ(i);
-      const ridge = 0.82 + 0.32 * Math.sin(Math.atan2(z, x) * 3.0 + y * 4.5);
-      x *= ridge;
-      z *= ridge;
-      pos.setXYZ(i, x, y, z);
-      const snow = smoothstep(0.54, 0.82, y + (ridge - 1.0) * 0.15);
-      cols[i * 3 + 0] = 0.34 * (1 - snow) + 0.90 * snow;
-      cols[i * 3 + 1] = 0.36 * (1 - snow) + 0.92 * snow;
-      cols[i * 3 + 2] = 0.40 * (1 - snow) + 0.96 * snow;
-    }
-    geo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
-    geo.computeVertexNormals();
-    return trackGeo(geo);
-  };
+  const makeAlpinePeakGeo = (): THREE.BufferGeometry => trackGeo(buildAlpineRidgePeakGeo());
 
   const peakGeo = makeAlpinePeakGeo();
   const peakPlacements: { x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number }[] = [];
-  for (let i = 160; i < road.length - 120; i += 48) {
+  for (let i = 160; i < road.length - 120; i += 84) {
     const r = road[i];
     for (const side of [-1, 1] as const) {
       const dist = 210 + hash2(i, side + 3) * 190;
@@ -1222,39 +1220,14 @@ export function createStageAlpineGrandTour(
   // -------------------------------------------------------------------------
   // Layered Alpha-Branch Alpine Pines (ZERO ugly cone trees!)
   // -------------------------------------------------------------------------
-  const makeLayeredPineFoliageGeo = (): THREE.BufferGeometry => {
-    const tiers: THREE.BufferGeometry[] = [];
-    const tierSpecs = [
-      { y: 0.30, r: 0.48, rot: 0.0 },
-      { y: 0.46, r: 0.41, rot: 0.55 },
-      { y: 0.62, r: 0.33, rot: 1.15 },
-      { y: 0.77, r: 0.24, rot: 1.75 },
-      { y: 0.90, r: 0.15, rot: 2.35 },
-    ];
-    for (const ts of tierSpecs) {
-      const p = new THREE.PlaneGeometry(ts.r * 2, ts.r * 2);
-      p.rotateX(-Math.PI * 0.5);
-      p.rotateY(ts.rot);
-      p.translate(0, ts.y, 0);
-      tiers.push(p);
-    }
-    for (let k = 0; k < 2; k++) {
-      const v = new THREE.PlaneGeometry(0.66, 0.72);
-      v.rotateY(k * Math.PI * 0.5 + 0.35);
-      v.translate(0, 0.62, 0);
-      tiers.push(v);
-    }
-    const merged = mergeGeometries(tiers, false)!;
-    for (const g of tiers) g.dispose();
-    return trackGeo(merged);
-  };
+  const makeLayeredPineFoliageGeo = (): THREE.BufferGeometry => trackGeo(buildVolumetricSpruceGeo(1.0, 0.44, [0.16, 0.34, 0.16], 4));
 
   const pineTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.035, 0.075, 0.92, 6));
   pineTrunkGeo.translate(0, 0.46, 0);
   const pineLeafGeo = makeLayeredPineFoliageGeo();
 
-  const pineTransforms: THREE.Matrix4[] = [];
-  for (let i = 10; i < road.length - 10; i += 4) {
+  const pineEntries: { s: number; m: THREE.Matrix4 }[] = [];
+  for (let i = 10; i < road.length - 10; i += 5) {
     const r = road[i];
     if (r.y > 124) continue;
     if (r.s >= VIADUCT_START_S - 25 && r.s <= VIADUCT_END_S + 25) continue;
@@ -1275,19 +1248,104 @@ export function createStageAlpineGrandTour(
       dummy.rotation.set(0, hash2(i, side * 31) * Math.PI * 2, 0);
       dummy.scale.set(w, h, w);
       dummy.updateMatrix();
-      pineTransforms.push(dummy.matrix.clone());
+      pineEntries.push({ s: r.s, m: dummy.matrix.clone() });
     }
   }
 
-  const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, pineBarkMat, Math.max(1, pineTransforms.length));
-  const pineLeaves = new THREE.InstancedMesh(pineLeafGeo, pineFoliageMat, Math.max(1, pineTransforms.length));
-  for (let i = 0; i < pineTransforms.length; i++) {
-    pineTrunks.setMatrixAt(i, pineTransforms[i]);
-    pineLeaves.setMatrixAt(i, pineTransforms[i]);
-  }
-  pineTrunks.instanceMatrix.needsUpdate = true;
-  pineLeaves.instanceMatrix.needsUpdate = true;
+  const PINE_POOL = Math.min(135, Math.max(1, pineEntries.length));
+  const pineTrunks = new THREE.InstancedMesh(pineTrunkGeo, pineBarkMat, PINE_POOL);
+  const pineLeaves = new THREE.InstancedMesh(pineLeafGeo, pineFoliageMat, PINE_POOL);
+  pineTrunks.count = 0;
+  pineLeaves.count = 0;
+  pineTrunks.frustumCulled = false;
+  pineLeaves.frustumCulled = false;
   group.add(pineTrunks, pineLeaves);
+  let stageGrass: ReturnType<typeof buildPooledStageGrassField> | null = null;
+  const updatePinePool = (playerS: number) => {
+    let n = 0;
+    for (let i = 0; i < pineEntries.length && n < PINE_POOL; i++) {
+      if (Math.abs(pineEntries[i].s - playerS) <= 440) {
+        pineTrunks.setMatrixAt(n, pineEntries[i].m);
+        pineLeaves.setMatrixAt(n, pineEntries[i].m);
+        n++;
+      }
+    }
+    pineTrunks.count = n;
+    pineLeaves.count = n;
+    pineTrunks.instanceMatrix.needsUpdate = true;
+    pineLeaves.instanceMatrix.needsUpdate = true;
+  };
+  updatePinePool(0);
+
+  // Felix-Push: volumetrische 3D-Fichten (tree_alpine_spruce_aaa) statt prozeduraler Teller-/Spruce-Meshes.
+  // Budget: GLB ~2242 Tris, max. 32 sichtbare Instanzen.
+  const spruceGlbParts: THREE.InstancedMesh[] = [];
+  let spruceGlbReady = false;
+  const SPRUCE_GLB_CAP = 14;
+  const spruceMtx = new THREE.Matrix4();
+  const sprucePos = new THREE.Vector3();
+  const spruceQuat = new THREE.Quaternion();
+  const spruceScl = new THREE.Vector3();
+  const syncSpruceGlbPool = (playerS: number) => {
+    if (!spruceGlbReady) return;
+    let n = 0;
+    for (let i = 0; i < pineEntries.length && n < SPRUCE_GLB_CAP; i++) {
+      if (Math.abs(pineEntries[i].s - playerS) > 440) continue;
+      pineEntries[i].m.decompose(sprucePos, spruceQuat, spruceScl);
+      const fit = spruceScl.y / 12.0;
+      spruceScl.set(fit, fit, fit);
+      spruceMtx.compose(sprucePos, spruceQuat, spruceScl);
+      for (const im of spruceGlbParts) im.setMatrixAt(n, spruceMtx);
+      n++;
+    }
+    for (const im of spruceGlbParts) {
+      im.count = n;
+      im.instanceMatrix.needsUpdate = true;
+    }
+    pineTrunks.visible = false;
+    pineLeaves.visible = false;
+  };
+  if (typeof window !== "undefined") {
+    const spruceBase = import.meta.env.BASE_URL ?? "/";
+    new GLTFLoader().load(`${spruceBase}models/tree_alpine_spruce_aaa.glb`, (gltf) => {
+      gltf.scene.updateMatrixWorld(true);
+      const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+      gltf.scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+        const mat = srcMat.clone();
+        const needle = /needle|leaf|foliage/i.test(srcMat.name || "") || srcMat.transparent || srcMat.alphaTest > 0;
+        if (needle) {
+          mat.alphaTest = 0.45;
+          mat.transparent = false;
+          mat.depthWrite = true;
+          mat.side = THREE.DoubleSide;
+        }
+        mat.roughness = Math.max(mat.roughness ?? 0.8, needle ? 0.86 : 0.9);
+        mat.metalness = 0;
+        const phys = mat as THREE.MeshPhysicalMaterial;
+        if (phys.transmission) phys.transmission = 0;
+        const geo = mesh.geometry.clone();
+        geo.applyMatrix4(mesh.matrixWorld);
+        parts.push({ geo, mat });
+      });
+      if (!parts.length) return;
+      parts.forEach((part, pi) => {
+        const im = new THREE.InstancedMesh(part.geo, part.mat, SPRUCE_GLB_CAP);
+        im.count = 0;
+        im.frustumCulled = false;
+        im.castShadow = false;
+        im.receiveShadow = true;
+        im.name = `AlpineSpruceGlb_${pi}`;
+        group.add(im);
+        spruceGlbParts.push(im);
+      });
+      spruceGlbReady = true;
+      syncSpruceGlbPool(0);
+    });
+  }
+
 
   // -------------------------------------------------------------------------
   // Sector 6 Landmark: Shimmering Turquoise Alpine Lake (0 Transmission, BLEND)
@@ -1441,9 +1499,19 @@ export function createStageAlpineGrandTour(
   // -------------------------------------------------------------------------
   // Sky Dome & Golden-Hour Sunbeam Motes
   // -------------------------------------------------------------------------
-  const skyGeo = trackGeo(new THREE.SphereGeometry(2600, 24, 16));
-  const skyMat = trackMat(new THREE.MeshBasicMaterial({ map: tex.skyTex, side: THREE.BackSide, depthWrite: false }));
-  const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  const felixSky = createFelixSkyDome({
+    radius: 2600,
+    sunDir: new THREE.Vector3(0.74, 0.28, 0.60).normalize(),
+    zenithColor: 0x0e285c,
+    midSkyColor: 0x3868a4,
+    horizonColor: 0xe8bc94,
+    cloudWarmColor: 0xffe8cc,
+    cloudShadowColor: 0x5a6e8c,
+    cloudCoverage: 0.56,
+  });
+  trackGeo(felixSky.geometry);
+  trackMat(felixSky.material);
+  const skyDome = felixSky.mesh;
   skyDome.name = "AlpineGoldenHourSkyDome";
   group.add(skyDome);
 
@@ -1502,7 +1570,7 @@ export function createStageAlpineGrandTour(
   // -------------------------------------------------------------------------
   // Spatial Chunk Culling & Update Loop
   // -------------------------------------------------------------------------
-  const activeRadiusM = options?.chunkActiveRadiusM ?? 1150;
+  const activeRadiusM = options?.chunkActiveRadiusM ?? 480;
   const wetUniforms = { uWetness: { value: 0.06 } };
   const grassUniforms = {
     uTime: { value: 0 },
@@ -1559,6 +1627,14 @@ export function createStageAlpineGrandTour(
       ch.group.visible = vis;
       if (vis) active++;
     }
+    updatePinePool(info.s);
+    syncSpruceGlbPool(info.s);
+    stageGrass?.updatePool(info.s);
+    for (const hc of heroGroup.children) {
+      const dx = hc.position.x - carPos.x;
+      const dz = hc.position.z - carPos.z;
+      hc.visible = (dx * dx + dz * dz) <= 820 * 820;
+    }
     stats.activeChunks = active;
     stats.playerS = Math.round(info.s);
     stats.playerY = Math.round(carPos.y * 10) / 10;
@@ -1585,11 +1661,99 @@ export function createStageAlpineGrandTour(
       (side < 0 && p.s >= LAKE_START_S - 60),
   });
   // Seeseite: nichts ins Wasser setzen
+  roadsidePolish.clusters.visible = false;
+  roadsidePolish.clusters.count = 0;
   group.add(roadsidePolish.group);
+  if (typeof window !== "undefined") {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    const placeAlpineProp = (file: string, spots: { x: number; z: number; rot: number; s: number }[], name: string, targetHeight: number) => {
+      if (!spots.length) return;
+      propLoader.load(`${propBase}models/${file}`, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, heightAt(sp.x, sp.z) - 0.04, sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = `${name}_${pi}`;
+          group.add(im);
+        });
+      });
+    };
+    const rockA: { x: number; z: number; rot: number; s: number }[] = [];
+    const rockB: { x: number; z: number; rot: number; s: number }[] = [];
+    const cones: { x: number; z: number; rot: number; s: number }[] = [];
+    const barrels: { x: number; z: number; rot: number; s: number }[] = [];
+    for (let i = 4; i < Math.min(road.length - 4, 90); i += 7) {
+      const r = road[i];
+      for (const side of [-1, 1]) {
+        const lat = 11.5 + (i % 5) * 1.4;
+        const x = r.x + r.nx * side * lat;
+        const z = r.z + r.nz * side * lat;
+        const spot = { x, z, rot: Math.atan2(r.tx, r.tz) + side * 0.4, s: 1.1 + (i % 3) * 0.25 };
+        if ((i + side) % 2 === 0) rockA.push(spot); else rockB.push(spot);
+      }
+    }
+    for (let i = 2; i < 12; i += 2) {
+      const r = road[i];
+      cones.push({ x: r.x + r.nx * 8.2, z: r.z + r.nz * 8.2, rot: Math.atan2(r.tx, r.tz), s: 1 });
+      if (i % 4 === 2) barrels.push({ x: r.x - r.nx * 8.6, z: r.z - r.nz * 8.6, rot: Math.atan2(r.tx, r.tz), s: 1 });
+    }
+    placeAlpineProp("ph_rock_07_cc0.glb", rockA.slice(0, 3), "AlpineRock07", 1.8);
+    placeAlpineProp("ph_rock_09_cc0.glb", rockB.slice(0, 3), "AlpineRock09", 2.1);
+    placeAlpineProp("simready_cone.glb", cones.slice(0, 6), "AlpineCone", 0.72);
+    placeAlpineProp("simready_barrel.glb", barrels.slice(0, 4), "AlpineBarrel", 0.95);
+  }
+
   stats.roadsideClusters = roadsidePolish.counts.clusters;
   stats.roadsideKmPosts = roadsidePolish.counts.kmPosts;
   stats.roadsideBarriers = roadsidePolish.counts.barriers;
   stats.roadsideMinClearance = Math.round(roadsidePolish.minRoadDistance * 100) / 100;
+  // Wind-swaying pooled roadside grass (1 DC, <= 1,560 visible tris)
+  stageGrass = buildPooledStageGrassField({
+    road,
+    heightAt,
+    minLat: SHOULDER_HALF_WIDTH + 0.85,
+    maxLat: SHOULDER_HALF_WIDTH + 6.4,
+    maxInstances: 1600,
+    poolSize: 260,
+    windowM: 220,
+    step: 2,
+    seed: 37,
+    tintHex: 0xcce0b4,
+    grassUniforms,
+    exclude: (_x, _z, r) =>
+      r.y > 128 ||
+      (r.s >= VIADUCT_START_S - 25 && r.s <= VIADUCT_END_S + 25) ||
+      (r.s >= TUNNEL_START_S - 20 && r.s <= TUNNEL_END_S + 20) ||
+      r.s >= LAKE_START_S - 30,
+  });
+  group.add(stageGrass.mesh);
+  stageGrass.updatePool(0);
+  stats.grassTufts = stageGrass.totalPlaced;
 
   const update = (dt: number, carPos: THREE.Vector3): void => {
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1);

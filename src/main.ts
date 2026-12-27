@@ -16,6 +16,7 @@ import { buildEndlessAmalfiCoast } from "./world/endlessAmalfiCoast";
 import { buildEndlessPacificRedwoods } from "./world/endlessPacificRedwoods";
 import { buildVerticalStuntArena } from "./world/verticalStuntArena";
 import { buildStageNordkappFjord, StageWorldRefs } from "./world/stageNordkappFjord";
+import { buildStageFoldlineRidge, FoldlineWorldRefs } from "./world/stageFoldlineRidge";
 import { createStageAlpineGrandTour } from "./world/stageAlpineGrandTour";
 import { StageRaceManager } from "./world/stageRaceManager";
 import { loadNsx, loadBike, NsxRig, PAINTS } from "./vehicle/nsxModel";
@@ -25,10 +26,12 @@ import { NsxPhysics } from "./vehicle/nsxPhysics";
 import { NsxVfx } from "./vehicle/nsxVfx";
 import { VehicleVfxAndAnim, type VfxSurface } from "./vehicle/vehicleVfxAndAnim";
 import { VtecAudio, EngineAudioMode, AmbienceKind } from "./audio/vtecAudio";
-import { SpringArmCamera, CamMode, CAM_LABEL } from "./camera/springArmCamera";
+import { SpringArmCamera, CamMode, getCamLabel } from "./camera/springArmCamera";
 import { PostPipeline, Mood, MOODS, WorldKind } from "./render/postPipeline";
 import { Controls } from "./input/controls";
 import { Hud, TrackMode, StartMenuEntry } from "./ui/hud";
+import { ProfiStartMenu, StartMenuTab } from "./ui/startMenu";
+import { ApexLang } from "./ui/apexI18n";
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -50,6 +53,7 @@ const WORLD_IDS: WorldKind[] = [
   "vertical_stunt_arena",
   "stage_nordkapp_fjord",
   "stage_alpine_grand_tour",
+  "stage_foldline_ridge",
 ];
 const WORLD_LABELS = [
   "Schweiz · Bergstrasse",
@@ -61,7 +65,7 @@ const WORLD_LABELS = [
   "Endlos · Nacht-Highway",
   "??? ASTRALIS · Traum-Symphonie",
   "Endlos · Tokyo Neon-Rain",
-  "GT7 Stunt & Destruction Arena",
+  "GT-Stunt & Destruction Arena",
   "Endlos · Sky-Loop Canyon",
   "Endlos · Volcano Magma",
   "Endlos · Amalfi Kueste",
@@ -69,10 +73,11 @@ const WORLD_LABELS = [
   "Vertical Sky-Stunt Arena",
   "Etappe · Nordkapp Fjord-Pass · 8.0 km",
   "Etappe · Gotthard-Klausen · 8.5 km",
+  "Foldline Ridge (Nur 2-Rad)",
 ];
 
 const ENDLESS_ENTRIES: StartMenuEntry[] = [
-  { worldIdx: 9, label: "GT7 Stunt & Destruction Arena" },
+  { worldIdx: 9, label: "GT-Stunt & Destruction Arena" },
   { worldIdx: 14, label: "Vertical Sky-Stunt Arena" },
   { worldIdx: 10, label: "Endlos · Sky-Loop Canyon" },
   { worldIdx: 11, label: "Endlos · Volcano Magma" },
@@ -89,7 +94,7 @@ const ENDLESS_ENTRIES: StartMenuEntry[] = [
 ];
 
 const CIRCUIT_ENTRIES: StartMenuEntry[] = [
-  { worldIdx: 9, label: "GT7 Stunt & Destruction Arena" },
+  { worldIdx: 9, label: "GT-Stunt & Destruction Arena" },
   { worldIdx: 14, label: "Vertical Sky-Stunt Arena" },
   { worldIdx: 0, label: "Schweiz · Bergstrasse" },
   { worldIdx: 1, label: "Wueste · Canyon-Pass" },
@@ -102,6 +107,7 @@ const CIRCUIT_ENTRIES: StartMenuEntry[] = [
 const STAGE_ENTRIES: StartMenuEntry[] = [
   { worldIdx: 15, label: "Nordkapp Fjord-Pass · 8.0 km" },
   { worldIdx: 16, label: "Gotthard-Klausen Grand Tour · 8.5 km" },
+  { worldIdx: 17, label: "Foldline Ridge (Nur 2-Rad) · 7.0 km" },
 ];
 
 type CarId =
@@ -153,17 +159,17 @@ const CAR_LABELS = [
   "Le-Mans Carbon LMH",
   "V8 Fastback 69",
   "4x4 Baja Trophy",
-  "GT-R34 Twin-Turbo",
-  "RS-911 Track-GT3",
+  "R34 Twin-Turbo Coupe",
+  "Track-Flat6 Coupe",
   "Iron-Fang V8 Demolition",
   "Sky-Rammer V8 Derby",
-  "Nordic Regera Megacar",
-  "Nordic Gemera Mega-GT",
+  "Nordic Hyper-V8 Megacar",
+  "Nordic Mega-GT Quattro",
 ];
 const CAR_BADGES = [
-  "VTEC",
-  "VTEC",
-  "VTEC",
+  "APEX-T",
+  "APEX-R",
+  "APEX-S",
   "WARP",
   "ENDURO",
   "V-TWIN",
@@ -173,7 +179,7 @@ const CAR_BADGES = [
   "V8",
   "4X4",
   "TT-6",
-  "GT3",
+  "FLAT6",
   "DERBY V8",
   "DERBY V8",
   "MEGA V8",
@@ -291,9 +297,9 @@ async function boot() {
     rallyAssets,
   ] = await Promise.all([
     loadAssets(BASE),
-    loadNsx(`${BASE}models/honda_nsx_na2.glb`),
-    loadNsx(`${BASE}models/honda_civic_ek9.glb`),
-    loadNsx(`${BASE}models/honda_prelude_22.glb`),
+    loadNsx(`${BASE}models/apex_na2_coupe.glb`),
+    loadNsx(`${BASE}models/apex_ek9_hatch.glb`),
+    loadNsx(`${BASE}models/apex_sport_22_coupe.glb`),
     loadNsx(`${BASE}models/aether_vortex_x1.glb`),
     loadBike(`${BASE}models/bike_mx_450_aaa.glb`, {
       maxLeanDeg: 28,
@@ -304,7 +310,7 @@ async function boot() {
       hoodZ: 0.48,
       chaseDistScale: 0.60,
     }),
-    loadBike(`${BASE}models/bike_harley_cruiser_aaa.glb`, {
+    loadBike(`${BASE}models/apex_vtwin_cruiser.glb`, {
       maxLeanDeg: 20,
       cockpitY: 1.18,
       cockpitZ: -0.18,
@@ -318,12 +324,12 @@ async function boot() {
     loadNsx(`${BASE}models/car_cyber_hypercar_aaa.glb`),
     loadNsx(`${BASE}models/car_muscle_v8_69_aaa.glb`),
     loadNsx(`${BASE}models/car_offroad_4x4_buggy_aaa.glb`),
-    loadNsx(`${BASE}models/car_gt7_skyline_gtr_aaa.glb`),
-    loadNsx(`${BASE}models/car_gt7_porsche_911_gt3_aaa.glb`),
+    loadNsx(`${BASE}models/apex_r34_coupe.glb`),
+    loadNsx(`${BASE}models/apex_track_flat6.glb`),
     loadNsx(`${BASE}models/car_derby_iron_fang_aaa.glb`),
     loadNsx(`${BASE}models/car_derby_sky_rammer_aaa.glb`),
-    loadNsx(`${BASE}models/car_gt7_regera_hyper_aaa.glb`),
-    loadNsx(`${BASE}models/car_gt7_gemera_mega_gt_aaa.glb`),
+    loadNsx(`${BASE}models/apex_hyper_v8.glb`),
+    loadNsx(`${BASE}models/apex_mega_gt_quattro.glb`),
     loadRallyKitAssets(),
   ]);
 
@@ -422,6 +428,7 @@ async function boot() {
   const verticalStuntArenaWorld = buildVerticalStuntArena(assets, { seed: 4205 }) as unknown as WorldRefs;
   const nordkappStageWorld: StageWorldRefs = buildStageNordkappFjord(assets);
   const alpineStageWorld = createStageAlpineGrandTour(assets as unknown as Parameters<typeof createStageAlpineGrandTour>[0], { assetBaseUrl: `${BASE}models/` });
+  const foldlineStageWorld: FoldlineWorldRefs = buildStageFoldlineRidge(assets);
 
   const worlds: WorldRefs[] = [
     swissWorld,
@@ -441,6 +448,7 @@ async function boot() {
     verticalStuntArenaWorld,
     nordkappStageWorld,
     alpineStageWorld as unknown as WorldRefs,
+    foldlineStageWorld,
   ];
 
   const scene = new THREE.Scene();
@@ -466,7 +474,7 @@ async function boot() {
 
   const positionStartGate = () => {
     const wid = WORLD_IDS[worldIdx];
-    const isCircuitWorld = trackMode === "circuit" && !wid.startsWith("endless_") && wid !== "gt7_arena" && wid !== "vertical_stunt_arena";
+    const isCircuitWorld = trackMode === "circuit" && !wid.startsWith("endless_") && wid !== "gt7_arena" && wid !== "vertical_stunt_arena" && wid !== "stage_nordkapp_fjord" && wid !== "stage_alpine_grand_tour" && wid !== "stage_foldline_ridge";
     startFinishGate.visible = isCircuitWorld;
     lapNum = 1;
     lapTime = 0;
@@ -588,6 +596,7 @@ async function boot() {
       kind === "endless_redwoods" ? "redwoods" :
       kind === "stage_nordkapp_fjord" ? "nordkapp" :
       kind === "stage_alpine_grand_tour" ? "swiss" :
+      kind === "stage_foldline_ridge" ? "swiss" :
       "street";
     audio.setAmbience(amb);
   };
@@ -618,8 +627,14 @@ async function boot() {
     phys.place(activeWorld.spawn[name], activeWorld.spawn.heading[name]);
   };
 
+  const TWO_WHEEL_INDICES = [4, 5]; // MX 450 Enduro & V-Twin 1800 Cruiser (existing Motorcycles only!)
+  const getAllowedCarIndices = (wIdx: number): number[] =>
+    WORLD_IDS[wIdx] === "stage_foldline_ridge" ? TWO_WHEEL_INDICES : cars.map((_, i) => i);
+
   const switchCar = (idx: number, announce = true) => {
-    const next = (idx + cars.length) % cars.length;
+    let next = (idx + cars.length) % cars.length;
+    const allowed = getAllowedCarIndices(worldIdx);
+    if (!allowed.includes(next)) next = allowed[0];
     if (next === carIdx) return;
     activeRig.root.visible = false;
     carIdx = next;
@@ -633,7 +648,7 @@ async function boot() {
     syncRallyKit();
     lastGlassCockpit = null;
     setGlassForCockpit(spring.isCockpit);
-    hud.setPowerBadge(CAR_BADGES[carIdx] ?? "VTEC");
+    hud.setPowerBadge(CAR_BADGES[carIdx] ?? "APEX");
     if (announce) hud.banner(CAR_LABELS[carIdx].toUpperCase());
   };
 
@@ -646,14 +661,19 @@ async function boot() {
     activeWorld.group.visible = true;
     phys.world = activeWorld;
     vfx.setWorld(activeWorld.heightAt);
+    const allowedForWorld = getAllowedCarIndices(worldIdx);
+    if (!allowedForWorld.includes(carIdx)) {
+      switchCar(allowedForWorld[0], false);
+    }
     syncRallyKit();
     teleport("landstrasse");
-    positionStartGate();
     if (isStageWorld(WORLD_IDS[worldIdx])) {
       trackMode = "stage";
-      if (!hud.startOpen) startActiveStage(!announce);
+      positionStartGate();
+      if (!startMenu.open) startActiveStage(!announce);
       else stageRace.stop();
     } else {
+      positionStartGate();
       stageRace.stop();
     }
     if (announce) hud.banner(WORLD_LABELS[worldIdx].toUpperCase());
@@ -662,13 +682,15 @@ async function boot() {
   };
 
   const stageRace = new StageRaceManager();
-  const isStageWorld = (k: WorldKind) => k === "stage_nordkapp_fjord" || k === "stage_alpine_grand_tour";
+  const isStageWorld = (k: WorldKind) => k === "stage_nordkapp_fjord" || k === "stage_alpine_grand_tour" || k === "stage_foldline_ridge";
   const startActiveStage = (skipCd = false) => {
     const k = WORLD_IDS[worldIdx];
     if (k === "stage_nordkapp_fjord") {
       stageRace.start(nordkappStageWorld.stageTitle, nordkappStageWorld.stageLengthMeters, skipCd);
     } else if (k === "stage_alpine_grand_tour") {
       stageRace.start("Gotthard-Klausen Grand Tour · 8.5 km", alpineStageWorld.stageLengthM, skipCd);
+    } else if (k === "stage_foldline_ridge") {
+      stageRace.start(foldlineStageWorld.stageTitle, foldlineStageWorld.stageLengthMeters, skipCd);
     } else {
       stageRace.stop();
     }
@@ -716,6 +738,57 @@ async function boot() {
   });
   hud.setScale(1);
 
+  let showcaseUserYaw = -0.62;
+  const startMenu = new ProfiStartMenu({
+    endlessEntries: ENDLESS_ENTRIES,
+    circuitEntries: CIRCUIT_ENTRIES,
+    stageEntries: STAGE_ENTRIES,
+    cars: CAR_LABELS,
+    paints: paintNames,
+    getWorld: () => worldIdx,
+    setWorld: (i) => { void switchWorld(i, false); },
+    getTrackMode: () => trackMode,
+    setTrackMode: (m) => { trackMode = m; positionStartGate(); },
+    getCar: () => carIdx,
+    setCar: (i) => { switchCar(i, false); },
+    getPaint: () => paintIdx,
+    setPaint: (i) => { applyPaint(i); },
+    onStartDrive: (sel) => {
+      trackMode = sel.trackMode;
+      if (sel.worldIdx !== worldIdx) void switchWorld(sel.worldIdx, false);
+      spring.showcaseLateralOffset = 0;
+      if (spring.mode === "Showcase") spring.setMode("Verfolger Nah");
+      positionStartGate();
+      if (isStageWorld(WORLD_IDS[worldIdx])) {
+        teleport("landstrasse");
+        startActiveStage(false);
+      } else {
+        stageRace.stop();
+        hud.banner(trackMode === "endless" ? "ENDLOS-MODUS · GUTE FAHRT" : "RUNDSTRECKE · AUF DIE PLAETZE");
+      }
+    },
+    onVolumeChange: (vol01) => { audio.setMasterVolume(vol01); },
+    onGraphicsChange: (preset) => {
+      const dprCap = preset === "high" ? 2 : preset === "balanced" ? 1.5 : 1.0;
+      post.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
+      post.resize();
+    },
+    onRotateShowcase: (deltaRad) => { showcaseUserYaw += deltaRad; },
+    getAllowedCarIndices,
+    getWorldLockBadge: (wIdx, lang) =>
+      WORLD_IDS[wIdx] === "stage_foldline_ridge"
+        ? (lang === "en" ? "Motorbikes Only" : "Nur Toeff")
+        : null,
+    getWorldLabel: (wIdx, lang, fallback) =>
+      WORLD_IDS[wIdx] === "stage_foldline_ridge"
+        ? (lang === "en" ? "Foldline Ridge (Motorbikes Only) · 7.0 km" : "Foldline Ridge (Nur Toeff) · 7.0 km")
+        : fallback,
+    onOpenStateChange: (isOpen) => {
+      hud.root.classList.toggle("menu-open", isOpen);
+      if (!isOpen) spring.showcaseLateralOffset = 0;
+    },
+  });
+
   teleport("landstrasse");
   positionStartGate();
   syncAmbience();
@@ -730,7 +803,7 @@ async function boot() {
 
   // Startmenue beim normalen Start oeffnen (im QA-Lauf oder mit ?world= direkt ausgeblendet!)
   if (!qa && !wParam && !cParam && !q.get("nostart")) {
-    hud.openStartMenu();
+    startMenu.openMenu("play");
   }
 
   let frozen = false;
@@ -753,7 +826,8 @@ async function boot() {
     requestAnimationFrame(frame);
     const nowT = performance.now(); const dt = Math.min((nowT - lastT) / 1000, 0.5); lastT = nowT;
     time += dt;
-    const inp = controls.poll(hud.anyMenuOpen);
+    const anyMenuOpen = startMenu.open || hud.anyMenuOpen;
+    const inp = controls.poll(anyMenuOpen);
     if (
       inp.gamepadInput ||
       inp.anyPressed ||
@@ -767,13 +841,17 @@ async function boot() {
     ) {
       unlockAudio();
     }
-    if (inp.startMenuPressed) hud.toggleStartMenu();
+    if (inp.startMenuPressed) startMenu.toggleMenu();
     if (inp.gmPressed) hud.toggleGm();
-    if (hud.startOpen) hud.startNav(controls.menuUp, controls.menuDown, controls.menuLeft, controls.menuRight, controls.menuConfirm, controls.menuBack);
-    else if (hud.gmOpen) hud.gmNav(controls.menuUp, controls.menuDown, controls.menuLeft, controls.menuRight, controls.menuConfirm, controls.menuBack);
+    if (startMenu.open) {
+      startMenu.navigate(controls.menuUp, controls.menuDown, controls.menuLeft, controls.menuRight, controls.menuConfirm, controls.menuBack, controls.menuTabPrev, controls.menuTabNext);
+      if (Math.abs(controls.menuRotateX) > 0.01) showcaseUserYaw += controls.menuRotateX * dt * 2.1;
+    } else if (hud.gmOpen) {
+      hud.gmNav(controls.menuUp, controls.menuDown, controls.menuLeft, controls.menuRight, controls.menuConfirm, controls.menuBack);
+    }
 
-    if (!hud.anyMenuOpen) {
-      if (inp.cameraPressed) { spring.cycle(); hud.banner(CAM_LABEL[spring.mode].toUpperCase()); }
+    if (!anyMenuOpen) {
+      if (inp.cameraPressed) { spring.cycle(); hud.banner(getCamLabel(spring.mode, activeRig.isBike).toUpperCase()); }
       if (inp.carPrevPressed) switchCar(carIdx - 1, true);
       if (inp.carNextPressed) switchCar(carIdx + 1, true);
       if (inp.carSelect >= 0 && inp.carSelect < cars.length) switchCar(inp.carSelect, true);
@@ -787,13 +865,13 @@ async function boot() {
         startActiveStage(false);
       } else if (controls.menuBack) {
         stageRace.stop();
-        hud.openStartMenu();
+        startMenu.openMenu("play");
       }
     } else if (stageRace.isFrozenByCountdown && controls.menuConfirm) {
       stageRace.skipCountdown();
     }
 
-    if (!frozen && !hud.startOpen && !hud.stageFinishOpen && !stageRace.isFrozenByCountdown) {
+    if (!frozen && !startMenu.open && !hud.stageFinishOpen && !stageRace.isFrozenByCountdown) {
       phys.nitrousMul = vehicleVfx.nitrous.boostForceMultiplier;
       const steps = Math.max(1, Math.ceil(dt / (1 / 60)));
       for (let i = 0; i < steps; i++) phys.update(dt / steps, inp);
@@ -901,7 +979,7 @@ async function boot() {
       rpm: phys.rpm,
       slipRatio: Math.max(phys.slipRear, phys.driftBlend, inp.handbrake ? 0.55 : 0),
       surface: vfxSurface,
-      nitrousPressed: Boolean(inp.nitrous) && !hud.startOpen && !hud.stageFinishOpen,
+      nitrousPressed: Boolean(inp.nitrous) && !startMenu.open && !hud.stageFinishOpen,
       grounded: true,
       verticalVelocityMs: 0,
       backfireTrigger: phys.backfire > 0,
@@ -914,22 +992,29 @@ async function boot() {
     activeRig.body.rotation.x += vehicleVfx.chassis.pitchRad;
     activeRig.body.rotation.z += vehicleVfx.chassis.rollRad;
     activeRig.body.position.y = baseBodyY + vehicleVfx.chassis.heaveM;
-    hud.setNitrous(vehicleVfx.nitrous.tank, vehicleVfx.nitrous.active, hud.startOpen);
+    hud.setNitrous(vehicleVfx.nitrous.tank, vehicleVfx.nitrous.active, startMenu.open);
     audio.setNitrous(vehicleVfx.nitrous.active);
     vfx.update(phys, night, wetness, headScale);
-    if (hud.startOpen) {
+    if (startMenu.open) {
       spring.setMode("Showcase");
-      spring.showcaseAngle = -0.62 + Math.sin(time * 0.28) * 0.28;
-      spring.showcaseDist = activeRig.isBike ? 3.5 : 5.3;
-      spring.showcaseHeight = activeRig.isBike ? 1.18 : 1.46;
+      spring.showcaseAngle = showcaseUserYaw + Math.sin(time * 0.22) * 0.08;
+      spring.showcaseDist = activeRig.isBike ? 3.6 : 5.4;
+      spring.showcaseHeight = activeRig.isBike ? 1.18 : 1.42;
       spring.showcaseFov = 38;
+      // Shift lookAt left so the 3D Hero Vehicle sits cleanly on the open right half (~68-73% X)!
+      spring.showcaseLateralOffset = activeRig.isBike ? -0.95 : -1.42;
     }
     post.updateShadow(phys.pos);
+    const isBikeFpp = spring.isCockpit && Boolean(activeRig.isBike) && !startMenu.open;
+    if (activeRig.fppHandlebar) activeRig.fppHandlebar.visible = isBikeFpp;
+    if (activeRig.isBike && drivers[carIdx]) drivers[carIdx].visible = !isBikeFpp;
+    const dirtVib = activeWorld.surfaceAt(phys.pos.x, phys.pos.z) === "asphalt" ? 0.25 : 0.85;
     spring.update(
       dt, phys.pos, phys.heading, phys.kmh, phys.driftAngle, activeWorld.heightAt, time,
       phys.bodyPitch, phys.bodyRoll, activeRig.cockpitX, activeRig.cockpitY,
       activeRig.cockpitZ ?? -0.30, activeRig.cockpitLookY ?? 0.62,
       activeRig.hoodY ?? 1.10, activeRig.hoodZ ?? 0.88, activeRig.chaseDistScale ?? 1.0,
+      { isBike: Boolean(activeRig.isBike), slopePitch: phys.slopePitch, suspDip: phys.suspDip, dirtVib },
     );
     if (vehicleVfx.nitrous.fovKickDeg > 0.01) {
       camera.fov += vehicleVfx.nitrous.fovKickDeg;
@@ -939,7 +1024,7 @@ async function boot() {
 
     if (phys.backfire > 0 && time - lastBackfire > 0.2) { audio.pop(); lastBackfire = time; }
     const driftAmt = phys.drifting ? Math.min(1, Math.abs(phys.driftAngle) / 25) : 0;
-    audio.update(dt, phys.rpm, inp.throttle, phys.kmh, driftAmt, !frozen && !hud.startOpen, wetness);
+    audio.update(dt, phys.rpm, inp.throttle, phys.kmh, driftAmt, !frozen && !startMenu.open, wetness);
 
     post.render();
     lastCalls = post.renderer.info.render.calls;
@@ -947,8 +1032,8 @@ async function boot() {
 
     fpsAcc += dt; fpsFrames++;
     if (fpsAcc >= 0.5) { fps = fpsFrames / fpsAcc; fpsAcc = 0; fpsFrames = 0; }
-    hud.updateLap(startFinishGate.visible && !hud.startOpen, lapNum, lapTime, bestLap);
-    if (kind === "gt7_arena" && !hud.startOpen) {
+    hud.updateLap(startFinishGate.visible && !startMenu.open, lapNum, lapTime, bestLap);
+    if (kind === "gt7_arena" && !startMenu.open) {
       const st = gt7ArenaWorld.getArenaHudState();
       hud.updateArena(true, st.knockouts, st.smashedProps, st.totalProps);
     } else {
@@ -958,14 +1043,17 @@ async function boot() {
       const progM =
         kind === "stage_nordkapp_fjord"
           ? nordkappStageWorld.progressAt(phys.pos.x, phys.pos.z)
-          : alpineStageWorld.getStageState(phys.pos).distanceM;
+          : kind === "stage_foldline_ridge"
+            ? foldlineStageWorld.progressAt(phys.pos.x, phys.pos.z)
+            : alpineStageWorld.getStageState(phys.pos).distanceM;
       const stStage = stageRace.update(dt, progM, phys.kmh);
       if (kind === "stage_nordkapp_fjord") nordkappStageWorld.setStartLightState(stStage.lightState);
-      hud.updateStage(stStage, hud.startOpen);
+      if (kind === "stage_foldline_ridge") foldlineStageWorld.setStartLightState(stStage.lightState);
+      hud.updateStage(stStage, startMenu.open);
     } else {
       hud.updateStage(stageRace.update(0, 0, 0), true);
     }
-    hud.update(dt, phys.rpm, phys.kmh, phys.gear, phys.reversing, phys.vtec, phys.driftAngle, CAM_LABEL[spring.mode], telemetry, lastCalls, lastTris, fps);
+    hud.update(dt, phys.rpm, phys.kmh, phys.gear, phys.reversing, phys.vtec, phys.driftAngle, getCamLabel(spring.mode, activeRig.isBike), telemetry, lastCalls, lastTris, fps);
   }
 
   // QA-Schnittstelle nur im DEV-Build (Release-Hygiene: 0 QA-Globals in dist/)
@@ -978,10 +1066,40 @@ async function boot() {
       assets: assets.report,
       envSource: post.envSource,
       get worldStats() { return activeWorld.stats; },
-      setStartMenu: (open: boolean) => { if (open) hud.openStartMenu(); else hud.closeStartMenu(); },
-      setTrackMode: (m: TrackMode) => { trackMode = m; positionStartGate(); hud.refreshStartMenu(); },
-      setWorld: (w: WorldKind) => { hud.closeStartMenu(); return switchWorld(WORLD_IDS.indexOf(w), false); },
-      setCar: (c: CarId) => { hud.closeStartMenu(); switchCar(CAR_IDS.indexOf(c), false); },
+      getRenderStats: () => ({ calls: lastCalls, triangles: lastTris }),
+      setStartMenu: (open: boolean, tab?: StartMenuTab) => { if (open) startMenu.openMenu(tab); else startMenu.closeMenu(); },
+      setMenuTab: (tab: StartMenuTab) => { startMenu.setTab(tab); },
+      setMenuLang: (lang: ApexLang) => { startMenu.setLang(lang); },
+      rotateShowcase: (deltaRad: number) => { showcaseUserYaw += deltaRad; },
+      getShowcaseAngle: () => showcaseUserYaw,
+      getFoldlineMeta: () => foldlineStageWorld.foldlineMeta,
+      getAllowedCars: () => getAllowedCarIndices(worldIdx).map((i) => CAR_IDS[i]),
+      selectMenuWorld: (w: WorldKind) => { startMenu.selectMode("stage"); startMenu.selectWorld(WORLD_IDS.indexOf(w)); },
+      getMenuState: () => ({
+        open: startMenu.open,
+        activeTab: startMenu.activeTab,
+        lang: startMenu.lang,
+        volume: startMenu.volume,
+        gfx: startMenu.gfx,
+        carIdx,
+        worldIdx,
+        showcaseAngle: showcaseUserYaw,
+      }),
+      menuNav: (action: "up" | "down" | "left" | "right" | "confirm" | "back" | "tabPrev" | "tabNext") => {
+        startMenu.navigate(
+          action === "up",
+          action === "down",
+          action === "left",
+          action === "right",
+          action === "confirm",
+          action === "back",
+          action === "tabPrev",
+          action === "tabNext",
+        );
+      },
+      setTrackMode: (m: TrackMode) => { trackMode = m; positionStartGate(); startMenu.refresh(); },
+      setWorld: (w: WorldKind) => { startMenu.closeMenu(); return switchWorld(WORLD_IDS.indexOf(w), false); },
+      setCar: (c: CarId) => { startMenu.closeMenu(); switchCar(CAR_IDS.indexOf(c), false); },
       setMood: (m: Mood) => { const i = MOODS.indexOf(m); if (i >= 0) applyMood(i); },
       setCamera: (m: CamMode) => spring.setMode(m),
       setShowcase: (angle: number, dist: number, height: number, fov = 38) => {

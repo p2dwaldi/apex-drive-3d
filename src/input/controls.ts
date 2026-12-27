@@ -46,6 +46,8 @@ export class Controls {
   onFirstInput: (() => void) | null = null;
   private firstDone = false;
   menuUp = false; menuDown = false; menuLeft = false; menuRight = false; menuConfirm = false; menuBack = false;
+  menuTabPrev = false; menuTabNext = false; menuRotateX = 0;
+  private prevTabPrev = false; private prevTabNext = false;
   private prevNav = [false, false, false, false, false, false];
 
   constructor() {
@@ -82,6 +84,9 @@ export class Controls {
     let worldNext = k.has("KeyM");
     const digits = [k.has("Digit1"), k.has("Digit2"), k.has("Digit3"), k.has("Digit4"), k.has("Digit5"), k.has("Digit6"), k.has("Digit7")];
     let connected = false;
+    let tabPrev = !!(this.keys.has("BracketLeft") || this.keys.has("PageUp"));
+    let tabNext = !!(this.keys.has("BracketRight") || this.keys.has("PageDown"));
+    let rotX = (this.keys.has("KeyE") ? 1 : 0) - (this.keys.has("KeyQ") ? 1 : 0);
     const nav = [
       k.has("ArrowUp") || k.has("KeyW"),
       k.has("ArrowDown") || k.has("KeyS"),
@@ -116,6 +121,12 @@ export class Controls {
       if (ax > 0.5 || b[15]?.pressed) nav[3] = true;
       if (b[0]?.pressed) nav[4] = true;
       if (b[1]?.pressed) nav[5] = true;
+      if (menuOpen) {
+        if (b[4]?.pressed) tabPrev = true;
+        if (b[5]?.pressed) tabNext = true;
+        const rx = gp.axes[2] ?? 0;
+        if (Math.abs(rx) > 0.14) rotX += rx;
+      }
       // Controller D-Pad Shortcuts (when menu closed): Left/Right = Car, Up/Down = World
       if (!menuOpen) {
         if (b[14]?.pressed) carPrev = true;
@@ -128,6 +139,11 @@ export class Controls {
         this.first();
       }
     }
+    this.menuTabPrev = tabPrev && !this.prevTabPrev;
+    this.menuTabNext = tabNext && !this.prevTabNext;
+    this.prevTabPrev = tabPrev;
+    this.prevTabNext = tabNext;
+    this.menuRotateX = menuOpen ? Math.max(-1, Math.min(1, rotX)) : 0;
     for (let i = 0; i < 6; i++) {
       const edge = nav[i] && !this.prevNav[i];
       if (i === 0) this.menuUp = edge;

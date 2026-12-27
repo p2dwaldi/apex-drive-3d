@@ -1,7 +1,12 @@
+import { createFelixSkyDome } from "./felixSky";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { LoadedAssets, PBRSet, fbm, hash2 } from "./assets";
 import { buildRoadsidePolish } from "./grovescapeRoadside";
+import { buildVolumetricSpruceGeo, buildVolumetricBroadleafGeo, applyNeedleSprayMaterial } from "./volumetricFoliage";
+import { buildRoadsideGrassField } from "./grassField";
+import { enhanceMicroRelief } from "./microRelief";
 
 export const WORLD_HALF = 210;
 export const ROAD_HALF_W = 4.75;
@@ -219,7 +224,7 @@ export function buildSwissWorld(assets: LoadedAssets): WorldRefs {
     const pos = g.getAttribute("position") as THREE.BufferAttribute;
     const uv = g.getAttribute("uv") as THREE.BufferAttribute;
     const col = new Float32Array(pos.count * 3);
-    const cGrass = new THREE.Color(0x3a5d2c), cDark = new THREE.Color(0x25401c), cSun = new THREE.Color(0x4d7337), cVerge = new THREE.Color(0x48483c), cSq = new THREE.Color(0x747066);
+    const cGrass = new THREE.Color(0xb7d48a), cDark = new THREE.Color(0x8fb56a), cSun = new THREE.Color(0xd2e6a4), cVerge = new THREE.Color(0x8a8a68), cSq = new THREE.Color(0x9a9688);
     const tmp = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i);
@@ -227,7 +232,7 @@ export function buildSwissWorld(assets: LoadedAssets): WorldRefs {
       // Terrain unter der Strasse leicht absenken, damit kein Terrain-Dreieck durch den Asphalt sticht
       const roadDip = (1 - smoothstep(ROAD_HALF_W + 1.4, ROAD_HALF_W + 7.5, d)) * 0.24;
       pos.setY(i, heightAt(x, z) - roadDip);
-      uv.setXY(i, x / 6, z / 6);
+      uv.setXY(i, x / 4.2, z / 4.2);
       const patch = fbm(x * 0.018, z * 0.018, 64, 3, 5);
       tmp.copy(cGrass).lerp(cDark, Math.max(0, 0.48 - patch) * 1.4);
       tmp.lerp(cSun, Math.max(0, patch - 0.56) * 1.1);
@@ -240,8 +245,35 @@ export function buildSwissWorld(assets: LoadedAssets): WorldRefs {
     g.setAttribute("color", new THREE.BufferAttribute(col, 3));
     g.computeVertexNormals();
     setUV2(g);
-    const mat = pbrMaterial(assets.grass, { vertexColors: true, roughness: 1.0, metalness: 0.0 });
-    mat.normalScale.set(0.6, 0.6);
+    const mat = pbrMaterial(assets.grass, { vertexColors: true, roughness: 0.86, metalness: 0.0 });
+    mat.normalScale.set(0.85, 0.85);
+    // Poly Haven CC0 leafy_grass: echte satte Alpin-Grastextur statt prozeduralem Grau-Gruen.
+    if (typeof window !== "undefined") {
+      const grassTl = new THREE.TextureLoader();
+      const grassBase = import.meta.env.BASE_URL ?? "/";
+      const loadGrass = (file: string, srgb: boolean) => {
+        const t = grassTl.load(grassBase + "textures/" + file);
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.anisotropy = 4;
+        if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      mat.map = loadGrass("grass_diff.jpg", true);
+      mat.normalMap = loadGrass("grass_nor.jpg", false);
+      const grassArm = loadGrass("grass_arm.jpg", false);
+      mat.roughnessMap = grassArm;
+      mat.aoMap = grassArm;
+      mat.roughness = 0.86;
+      mat.color.setHex(0xd7efb0);
+      mat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          "#include <map_fragment>",
+          "#include <map_fragment>\n{\n  float gL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));\n  diffuseColor.rgb = mix(vec3(gL), diffuseColor.rgb, 1.38);\n  diffuseColor.rgb *= vec3(0.78, 1.18, 0.62);\n}",
+        );
+      };
+      mat.customProgramCacheKey = () => "swiss-leafy-grass-alpine";
+      mat.needsUpdate = true;
+    }
     const mesh = new THREE.Mesh(g, mat);
     mesh.receiveShadow = true;
     mesh.name = "Terrain";
@@ -251,7 +283,8 @@ export function buildSwissWorld(assets: LoadedAssets): WorldRefs {
   // ---------------- Strasse mit Welt-Space Shader-Pfuetzen (keine 2D-Platten!)
   const wetUniforms = { uWetness: { value: 0.15 } };
   const roadMat = pbrMaterial(assets.asphalt, { roughness: 0.80, metalness: 0.06, color: 0xb6b8bc, envMapIntensity: 2.05 });
-  roadMat.normalScale.set(0.75, 0.75);
+  roadMat.normalScale.set(1.08, 1.08);
+  enhanceMicroRelief(roadMat, "asphalt", 20, 20, 0.036);
   roadMat.onBeforeCompile = (shader) => {
     shader.uniforms.uWetness = wetUniforms.uWetness;
     shader.vertexShader = shader.vertexShader
@@ -433,7 +466,7 @@ float roadPuddleMask(vec2 xz, float wet){
     }
     flush();
     if (parts.length) {
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.85, roughness: 0.36, envMapIntensity: 1.3, side: THREE.DoubleSide });
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.85, roughness: 0.24, envMapIntensity: 1.3, side: THREE.DoubleSide });
       const mesh = new THREE.Mesh(merge(parts), mat);
       mesh.castShadow = false;
       mesh.name = "Guardrails";
@@ -881,64 +914,15 @@ float roadPuddleMask(vec2 xz, float wet){
       return tex;
     };
 
-    const pineTex = makePineCardTex();
-    const leafTex = makeLeafCardTex();
-
-    // Fichte: 3 gekreuzte vertikale Karten + 2 leicht geneigte Ast-Ebenen = 10 Tris pro Baum!
-    const spruceCards: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 3; i++) {
-      const ang = (i / 3) * Math.PI;
-      const qg = new THREE.PlaneGeometry(5.6, 8.8);
-      qg.translate(0, 5.2, 0);
-      qg.rotateY(ang);
-      spruceCards.push(paint(qg, new THREE.Color(0.92, 0.96, 0.92)));
-    }
-    for (let t = 0; t < 2; t++) {
-      const y = 3.2 + t * 2.5;
-      const w = 4.8 - t * 1.3;
-      const qg = new THREE.PlaneGeometry(w, w).rotateX(-Math.PI / 2 + 0.18);
-      qg.translate(0, y, 0);
-      qg.rotateY(t * 1.1);
-      spruceCards.push(paint(qg, new THREE.Color(0.84, 0.9, 0.84)));
-    }
-    const spruceGeo = merge(spruceCards);
-    // Normale sanft nach oben mischen (verhindert schwarze Streifwinkel-Artefakte an horizontalen Zweigkarten)
-    {
-      const nAttr = spruceGeo.getAttribute("normal") as THREE.BufferAttribute;
-      const nv = new THREE.Vector3();
-      const upN = new THREE.Vector3(0, 1, 0);
-      for (let i = 0; i < nAttr.count; i++) {
-        nv.fromBufferAttribute(nAttr, i).lerp(upN, 0.65).normalize();
-        nAttr.setXYZ(i, nv.x, nv.y, nv.z);
-      }
-      nAttr.needsUpdate = true;
-    }
-    const spruceTrunkGeo = new THREE.CylinderGeometry(0.11, 0.24, 3.2, 5).translate(0, 1.6, 0);
-
-    // Laubbaum: 4 gekreuzte, leicht versetzte Laub-Karten um einen Stamm = 8 Tris pro Baum!
-    const leafCards: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 4; i++) {
-      const qg = new THREE.PlaneGeometry(5.6 + (i % 2) * 0.6, 4.9 + ((i + 1) % 2) * 0.7);
-      qg.translate((i - 1.5) * 0.18, 5.4 + (i % 2) * 0.45, 0);
-      qg.rotateY((i / 4) * Math.PI + i * 0.12);
-      leafCards.push(paint(qg, new THREE.Color(0.94, 0.96, 0.88)));
-    }
-    const leafGeo = merge(leafCards);
-    {
-      const nAttr = leafGeo.getAttribute("normal") as THREE.BufferAttribute;
-      const nv = new THREE.Vector3();
-      const upN = new THREE.Vector3(0, 1, 0);
-      for (let i = 0; i < nAttr.count; i++) {
-        nv.fromBufferAttribute(nAttr, i).lerp(upN, 0.52).normalize();
-        nAttr.setXYZ(i, nv.x, nv.y, nv.z);
-      }
-      nAttr.needsUpdate = true;
-    }
+    // Volumetric 3D multi-tier Alpine spruces & multi-lobe deciduous trees (ZERO flat crossed cards!)
+    const spruceGeo = buildVolumetricSpruceGeo(9.2, 2.55, [0.16, 0.32, 0.16], 4);
+    const spruceTrunkGeo = new THREE.CylinderGeometry(0.12, 0.26, 3.4, 5).translate(0, 1.7, 0);
+    const leafGeo = buildVolumetricBroadleafGeo(7.6, 2.85, [0.24, 0.44, 0.17]);
     const leafTrunkGeo = new THREE.CylinderGeometry(0.17, 0.34, 4.4, 5).translate(0, 2.2, 0);
 
     const spots: { x: number; z: number; s: number; spruce: boolean; rot: number }[] = [];
     let tries = 0;
-    while (spots.length < 340 && tries < 30000) {
+    while (spots.length < 175 && tries < 30000) {
       tries++;
       const x = (hash2(tries, 1, 71) - 0.5) * (WORLD_HALF * 2 - 10);
       const z = (hash2(tries, 2, 71) - 0.5) * (WORLD_HALF * 2 - 10);
@@ -952,7 +936,7 @@ float roadPuddleMask(vec2 xz, float wet){
       spots.push({ x, z, s: 0.85 + hash2(tries, 4, 71) * 0.78, spruce: hash2(tries, 5, 71) > 0.28 || r > 168, rot: hash2(tries, 6, 71) * 6.28 });
     }
     // Strassennahe hohe Schweizer Fichten entlang der Kurven (rahmen die Fahrbahn ein)
-    for (let k = 0; k < road.length; k += 22) {
+    for (let k = 0; k < road.length; k += 36) {
       const p = road[k];
       for (const side of [-1, 1]) {
         if (hash2(k, side + 11, 77) > 0.56) continue;
@@ -967,9 +951,10 @@ float roadPuddleMask(vec2 xz, float wet){
     }
     const spruces = spots.filter((sp) => sp.spruce);
     const leafy = spots.filter((sp) => !sp.spruce);
-    const foliageMat = new THREE.MeshStandardMaterial({ map: pineTex, alphaTest: 0.45, roughness: 0.88, metalness: 0.0, side: THREE.DoubleSide, vertexColors: true });
+    const foliageMat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0.0, vertexColors: true });
+    applyNeedleSprayMaterial(foliageMat);
     const barkMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1d, roughness: 0.95, metalness: 0.0 });
-    const leafMat = new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: 0.45, roughness: 0.86, metalness: 0.0, side: THREE.DoubleSide, vertexColors: true });
+    const leafMat = new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0.0, vertexColors: true });
     const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
     const makeInst = (geo: THREE.BufferGeometry, mat: THREE.Material, list: typeof spots, name: string, tint: boolean) => {
       const im = new THREE.InstancedMesh(geo, mat, Math.max(1, list.length));
@@ -986,10 +971,94 @@ float roadPuddleMask(vec2 xz, float wet){
       im.name = name;
       group.add(im);
     };
-    makeInst(spruceGeo, foliageMat, spruces, "SpruceFoliage", true);
-    makeInst(spruceTrunkGeo, barkMat, spruces, "SpruceTrunks", false);
+    // Volumetrisches GLB tree_alpine_spruce_aaa (2242 Tris) ersetzt die Spruce-Instanzen, sobald es geladen ist.
+    // Bis dahin bleiben die bisherigen volumetrischen Spruce-Meshes als Platzhalter sichtbar.
+    const spruceFallback: THREE.InstancedMesh[] = [];
+    const makeInstTracked = (geo: THREE.BufferGeometry, mat: THREE.Material, list: typeof spots, name: string, tint: boolean) => {
+      const before = group.children.length;
+      makeInst(geo, mat, list, name, tint);
+      for (let i = before; i < group.children.length; i++) spruceFallback.push(group.children[i] as THREE.InstancedMesh);
+    };
+    makeInstTracked(spruceGeo, foliageMat, spruces, "SpruceFoliage", true);
+    makeInstTracked(spruceTrunkGeo, barkMat, spruces, "SpruceTrunks", false);
+    // Budget: GLB-Fichte = 2242 Tris. 36 Stueck ~ 80.7k Tris, damit die Szene sicher unter 135k Tris bleibt.
+    // Mehr 3D-Fichten entlang der Sichtachse: die strassennahen zuerst, 16 statt 10 (Budget <= 135k Tris).
+    const spruceGlbList = spruces
+      .map((sp) => ({ sp, d: ridx.nearest(sp.x, sp.z).d }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 8)
+      .map((e) => e.sp);
+    // Sichtbare Fichten-Gruppen links und rechts vor dem Start (Landstrasse), damit die Wiese nicht leer wirkt.
+    {
+      const startIdx = Math.floor(road.length * 0.06);
+      const ahead = [32, 58];
+      for (const step of ahead) {
+        const p = road[(startIdx + step) % road.length];
+        for (const side of [-1, 1]) {
+          const off = ROAD_HALF_W + 13.5 + (step % 3) * 2.4;
+          const x = p.x + p.nx * side * off;
+          const z = p.z + p.nz * side * off;
+          if (Math.hypot(x - villageCenter.x, z - villageCenter.z) < squareR + 16) continue;
+          spruceGlbList.push({ x, z, s: 0.78 + (step % 5) * 0.04, spruce: true, rot: step * 0.7 + side });
+        }
+      }
+    }
+    stats.spruceGlbTarget = spruceGlbList.length;
+    if (typeof window !== "undefined" && spruceGlbList.length > 0) {
+      const spruceBase = import.meta.env.BASE_URL ?? "/";
+      new GLTFLoader().load(`${spruceBase}models/tree_alpine_spruce_aaa.glb`, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material; needle: boolean }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const needle = /needle|leaf|foliage/i.test(srcMat.name) || srcMat.transparent || srcMat.alphaTest > 0;
+          if (needle) {
+            mat.alphaTest = 0.45;
+            mat.transparent = false;
+            mat.depthWrite = true;
+            mat.side = THREE.DoubleSide;
+          }
+          mat.roughness = Math.max(mat.roughness, needle ? 0.86 : 0.9);
+          mat.metalness = 0;
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          parts.push({ geo, mat, needle });
+        });
+        if (!parts.length) return;
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spruceGlbList.length);
+          spruceGlbList.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            // GLB ist 12 m hoch; Skala so, dass die Fichten etwa 9-15 m hoch werden.
+            const s = sp.s * 0.92;
+            sc.set(s, s * (0.92 + (i % 5) * 0.05), s);
+            pv.set(sp.x, heightAt(sp.x, sp.z) - 0.12, sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = part.needle ? "SpruceGlbNeedles" : `SpruceGlbBark${pi}`;
+          group.add(im);
+        });
+        for (const fb of spruceFallback) fb.visible = false;
+        stats.spruceGlb = spruceGlbList.length;
+      }, undefined, () => {
+        stats.spruceGlb = 0;
+      });
+    }
     makeInst(leafGeo, leafMat, leafy, "LeafFoliage", true);
     makeInst(leafTrunkGeo, barkMat, leafy, "LeafTrunks", false);
+    // Facettierte Low-Poly-Laubkronen nicht zeigen; die Strasse wird von den 3D-Fichten gerahmt.
+    for (const child of group.children) {
+      if (child.name === "LeafFoliage" || child.name === "LeafTrunks") child.visible = false;
+    }
     stats.trees = spots.length;
   }
 
@@ -1058,7 +1127,7 @@ float roadPuddleMask(vec2 xz, float wet){
 
     const spots: number[] = [];
     let tries = 0;
-    const target = 230;
+    const target = 300;
     while (spots.length / 4 < target && tries < 40000) {
       tries++;
       const x = (hash2(tries, 11, 5) - 0.5) * (WORLD_HALF * 2 - 6);
@@ -1171,7 +1240,7 @@ varying float vBladeH; varying float vVar;`)
     g.computeVertexNormals();
     const bMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.94,
+      roughness: 0.90,
       metalness: 0.02,
       flatShading: true,
     });
@@ -1219,7 +1288,7 @@ varying float vBladeH; varying float vVar;`)
   {
     const radSegs = 144;
     const ringSegs = 18;
-    const rMin = WORLD_HALF - 44;
+    const rMin = WORLD_HALF + 36;
     const rMax = 1280;
     const pos: number[] = [], idx: number[] = [];
 
@@ -1275,7 +1344,7 @@ varying float vBladeH; varying float vVar;`)
         const a = (i / radSegs) * Math.PI * 2;
         const x = Math.cos(a) * r;
         const z = Math.sin(a) * r;
-        pos.push(x, j === 0 ? -28.0 : alpineHeight(x, z, v), z);
+        pos.push(x, j === 0 ? -45.0 : alpineHeight(x, z, v), z);
       }
     }
     const stride = radSegs + 1;
@@ -1291,10 +1360,15 @@ varying float vBladeH; varying float vVar;`)
     g.computeVertexNormals();
 
     const mat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
       uniforms: {
         uSunDir: { value: alpsSunDir.clone() },
         uHazeColor: { value: new THREE.Color(0x7eaad8) },
         uHorizonColor: { value: new THREE.Color(0x88b0d6) },
+        uCliffDiff: { value: null as THREE.Texture | null },
+        uCliffNor: { value: null as THREE.Texture | null },
+        uCliffArm: { value: null as THREE.Texture | null },
+        uCliffReady: { value: 0 },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -1310,6 +1384,10 @@ varying float vBladeH; varying float vVar;`)
         uniform vec3 uSunDir;
         uniform vec3 uHazeColor;
         uniform vec3 uHorizonColor;
+        uniform sampler2D uCliffDiff;
+        uniform sampler2D uCliffNor;
+        uniform sampler2D uCliffArm;
+        uniform float uCliffReady;
         varying vec3 vWorldPos;
         varying vec3 vWorldNormal;
 
@@ -1369,12 +1447,36 @@ varying float vBladeH; varying float vVar;`)
           vec3 lowerCol = mix(footCol, mix(meadowCol, spruceCol, smoothstep(20.0, 72.0, elev)), smoothstep(6.0, 44.0, elev));
 
           // 2. Steile Alpen-Granit- & Schieferwaende (scharfkantige Rippen & Couloirs)
-          vec3 darkGranite = vec3(0.15, 0.16, 0.19);
-          vec3 midSlate = vec3(0.30, 0.29, 0.28);
+          vec3 darkGranite = vec3(0.28, 0.30, 0.34);
+          vec3 midSlate = vec3(0.40, 0.40, 0.41);
           vec3 warmOchreRock = vec3(0.46, 0.39, 0.32);
           vec3 rockCol = mix(darkGranite, midSlate, clamp(strata * 0.72 + rC * 0.38, 0.0, 1.0));
           rockCol = mix(rockCol, warmOchreRock, smoothstep(0.48, 0.85, microNoise) * 0.48);
           rockCol *= 0.72 + 0.42 * smoothstep(0.16, 0.76, rC);
+
+          // Poly Haven CC0 rock_face_03: triplanares Fels-PBR auf den steilen Alpenwaenden
+          if (uCliffReady > 0.5) {
+            vec3 blendW = pow(abs(nGeom), vec3(4.0));
+            blendW /= max(0.0001, blendW.x + blendW.y + blendW.z);
+            float cliffScale = 0.038;
+            vec3 cDiff = texture2D(uCliffDiff, wp.zy * cliffScale).rgb * blendW.x
+              + texture2D(uCliffDiff, wp.xz * cliffScale).rgb * blendW.y
+              + texture2D(uCliffDiff, wp.xy * cliffScale).rgb * blendW.z;
+            vec3 cNor = texture2D(uCliffNor, wp.zy * cliffScale).rgb * blendW.x
+              + texture2D(uCliffNor, wp.xz * cliffScale).rgb * blendW.y
+              + texture2D(uCliffNor, wp.xy * cliffScale).rgb * blendW.z;
+            vec3 cArm = texture2D(uCliffArm, wp.zy * cliffScale).rgb * blendW.x
+              + texture2D(uCliffArm, wp.xz * cliffScale).rgb * blendW.y
+              + texture2D(uCliffArm, wp.xy * cliffScale).rgb * blendW.z;
+            float cliffLum = dot(cDiff, vec3(0.299, 0.587, 0.114));
+            vec3 cliffTint = cDiff / max(0.08, cliffLum);
+            rockCol = mix(rockCol, rockCol * cliffTint * (0.62 + 0.85 * cliffLum), 0.72 * cliffFactor);
+            rockCol *= mix(1.0, 0.55 + 0.55 * cArm.r, 0.65 * cliffFactor);
+            // Roughness-Kontrast: rauer Fels (ARM.g ~ 0.86-0.92) daempft Glanz, ohne die Wand schwarz zu machen
+            float cliffRough = clamp(cArm.g, 0.86, 0.92);
+            nDetail = normalize(nDetail + (cNor * 2.0 - 1.0) * 0.35 * cliffFactor);
+            rockCol *= mix(1.0, 1.04 - 0.10 * cliffRough, cliffFactor);
+          }
 
           // Wald/Wiese -> Geroell -> Granit ab ~48-95m
           float treeline = smoothstep(42.0, 96.0, elev + (microNoise - 0.5) * 32.0);
@@ -1404,8 +1506,8 @@ varying float vBladeH; varying float vVar;`)
           // Kraeftiges warmes Alpensonnenlicht auf der Sonnenseite jeder Bergflanke
           vec3 sunTint = vec3(1.38, 1.20, 0.96);
           // Tiefes, sattes Kobalt-/Schieferblau in den Schattenseiten (exakt wie mrandy_f2/f3!)
-          vec3 shadowSkyRock = vec3(0.11, 0.20, 0.38);
-          vec3 shadowSkySnow = vec3(0.26, 0.42, 0.68);
+          vec3 shadowSkyRock = vec3(0.34, 0.39, 0.46);
+          vec3 shadowSkySnow = vec3(0.46, 0.52, 0.60);
           vec3 ambientSky = mix(shadowSkyRock, shadowSkySnow, snowMask) * (0.72 + 0.28 * clamp(nDetail.y, 0.0, 1.0));
           vec3 bounce = vec3(0.08, 0.13, 0.22) * (1.0 - abs(nDetail.y)) * snowMask;
 
@@ -1419,11 +1521,14 @@ varying float vBladeH; varying float vVar;`)
 
           // 5. Kristallklare hochalpine Luftperspektive (blaeuliche Tiefenstaffelung ohne Milchschleier)
           float dist = length(cameraPosition - wp);
-          float aerial = 1.0 - exp(-max(0.0, dist - 220.0) * 0.00058);
-          float elevClear = 1.0 - smoothstep(40.0, 320.0, elev) * 0.35;
-          float skirtMask = smoothstep(28.0, 95.0, elev);
-          vec3 hazeCol = mix(vec3(0.14, 0.22, 0.17), vec3(0.36, 0.47, 0.58), smoothstep(45.0, 240.0, elev));
-          col = mix(col, hazeCol, clamp(aerial * elevClear * skirtMask * 0.48, 0.0, 0.52));
+          float aerial = 1.0 - exp(-max(0.0, dist - 140.0) * 0.00115);
+          float elevClear = 1.0 - smoothstep(80.0, 380.0, elev) * 0.28;
+          // Sockel und ferne Flanken weich in den warmen Horizont-Dunst einblenden, nie als schwarze Wand.
+          float footHaze = 1.0 - smoothstep(-20.0, 70.0, elev);
+          vec3 hazeCol = mix(vec3(0.86, 0.72, 0.58), vec3(0.62, 0.66, 0.70), smoothstep(30.0, 220.0, elev));
+          float hazeAmt = clamp(aerial * elevClear * 0.62 + footHaze * 0.42, 0.0, 0.78);
+          col = mix(col, hazeCol, hazeAmt);
+          col = max(col, vec3(0.16, 0.18, 0.22));
 
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
@@ -1431,6 +1536,23 @@ varying float vBladeH; varying float vVar;`)
         }
       `,
     });
+    if (typeof window !== "undefined") {
+      const cliffBase = import.meta.env.BASE_URL ?? "/";
+      const tl = new THREE.TextureLoader();
+      const loadCliff = (file: string, srgb: boolean) => {
+        const t = tl.load(`${cliffBase}textures/${file}`);
+        t.wrapS = THREE.RepeatWrapping;
+        t.wrapT = THREE.RepeatWrapping;
+        t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        t.anisotropy = 4;
+        return t;
+      };
+      mat.uniforms.uCliffDiff.value = loadCliff("swiss_cliff_diff.jpg", true);
+      mat.uniforms.uCliffNor.value = loadCliff("swiss_cliff_nor.jpg", false);
+      mat.uniforms.uCliffArm.value = loadCliff("swiss_cliff_arm.jpg", false);
+      mat.uniforms.uCliffReady.value = 1;
+    }
+
     const mesh = new THREE.Mesh(g, mat);
     mesh.name = "PhotorealSwissAlps";
     mesh.castShadow = false;
@@ -1440,60 +1562,21 @@ varying float vBladeH; varying float vVar;`)
     stats.distantAlpsDrawCalls = 1;
   }
 
-  // Kristallklarer Hochalpen-Himmel (tiefes Kobaltblau im Zenit, leuchtender Horizont, feine Cirrus-Schleier)
+  // Felix-Yang Physical Atmospheric Sky Dome (Cobalt Zenith -> Golden-Peach Horizon + Volumetric Clouds, 1 DC)
   {
-    const dome = new THREE.SphereGeometry(1750, 20, 10);
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-      uniforms: {
-        uSunDir: { value: alpsSunDir.clone() },
-      },
-      vertexShader: `
-        varying vec3 vDir;
-        void main() {
-          vDir = normalize(position);
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uSunDir;
-        varying vec3 vDir;
-        float h21(vec2 p){ p = fract(p * vec2(127.1, 311.7)); p += dot(p, p + 34.2); return fract(p.x * p.y); }
-        float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
-        void main() {
-          vec3 rd = normalize(vDir);
-          float h = clamp(rd.y, 0.0, 1.0);
-          vec3 zenith = vec3(0.11, 0.30, 0.62);
-          vec3 midSky = vec3(0.28, 0.52, 0.80);
-          vec3 horizon = vec3(0.361, 0.471, 0.580); // #5C7894 soft misty alpine slate-blue (NEVER pure white!)
-          vec3 col = mix(vec3(0.13, 0.21, 0.16), horizon, smoothstep(-0.04, 0.06, rd.y));
-          col = mix(col, midSky, smoothstep(0.08, 0.32, h));
-          col = mix(col, zenith, smoothstep(0.24, 0.82, h));
-          // Dezenter, realistischer Alpen-Sonnen-Halo (kein ausgebranntes weisses Loch)
-          float sunAmt = max(0.0, dot(rd, uSunDir));
-          col += vec3(1.0, 0.92, 0.80) * pow(sunAmt, 20.0) * 0.14;
-          col += vec3(1.0, 0.96, 0.88) * pow(sunAmt, 220.0) * 0.32;
-          // Zarte hohe Cirrus-Schleier
-          if (rd.y > 0.06) {
-            vec2 cuv = rd.xz / (rd.y + 0.22) * 1.4;
-            float c = vn(cuv * 2.2) * 0.6 + vn(cuv * 5.1 + 3.4) * 0.4;
-            float cirrus = smoothstep(0.64, 0.86, c) * smoothstep(0.06, 0.35, rd.y) * (1.0 - smoothstep(0.55, 0.92, rd.y));
-            col = mix(col, vec3(0.95, 0.97, 1.0), cirrus * 0.22);
-          }
-          gl_FragColor = vec4(col, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
+    const felixSky = createFelixSkyDome({
+      radius: 1750,
+      sunDir: new THREE.Vector3(0.78, 0.26, -0.56).normalize(),
+      zenithColor: 0x0f2a5e,
+      midSkyColor: 0x386aa6,
+      horizonColor: 0xe6bc96,
+      cloudWarmColor: 0xffe8cc,
+      cloudShadowColor: 0x5c708e,
+      cloudCoverage: 0.54,
     });
-    const skyMesh = new THREE.Mesh(dome, skyMat);
-    skyMesh.name = "AlpineSkyDome";
-    skyMesh.frustumCulled = false;
-    skyMesh.renderOrder = -10;
-    group.add(skyMesh);
+    felixSky.mesh.name = "AlpineSkyDome";
+    felixSky.mesh.renderOrder = -10;
+    group.add(felixSky.mesh);
   }
 
   const headingOf = (i: number) => Math.atan2(road[i].tx, road[i].tz);
@@ -1521,11 +1604,178 @@ varying float vBladeH; varying float vVar;`)
     seed: 23,
     exclude: (x, z) => Math.hypot(x - villageCenter.x, z - villageCenter.z) < squareR + 10,
   });
+  // Helle, facettierte GroveScape-Low-Poly-Baeumchen direkt am Strassenrand ausblenden.
+  // Kilometerpfosten und Ausweich-Barrieren bleiben. Realistische 3D-Fichten, Poly-Haven-Felsen und SimReady-Props bleiben sichtbar.
+  roadsidePolish.clusters.visible = false;
+  roadsidePolish.clusters.count = 0;
   group.add(roadsidePolish.group);
-  stats.roadsideClusters = roadsidePolish.counts.clusters;
+  stats.roadsideClusters = 0;
   stats.roadsideKmPosts = roadsidePolish.counts.kmPosts;
   stats.roadsideBarriers = roadsidePolish.counts.barriers;
   stats.roadsideMinClearance = Math.round(roadsidePolish.minRoadDistance * 100) / 100;
+
+  // Wind-swaying instanced roadside grass field (1 DC, <= 2,280 tris)
+  const roadsideGrass = buildRoadsideGrassField({
+    road,
+    heightAt,
+    minLat: ROAD_HALF_W + 1.05,
+    maxLat: ROAD_HALF_W + 6.8,
+    maxInstances: 520,
+    step: 1,
+    seed: 23,
+    tintHex: 0xd8e8c0,
+    grassUniforms,
+    exclude: (x, z) => Math.hypot(x - villageCenter.x, z - villageCenter.z) < squareR + 8,
+  });
+  group.add(roadsideGrass.mesh);
+  stats.grassTufts = roadsideGrass.count;
+
+
+  // Photoreal-Props: NVIDIA SimReady CC-BY-4.0 am Paddock / Haarnadel-Sicherheitszonen,
+  // Poly Haven CC0 Felsbloecke an Hang- und Klippenraendern. Alles auf heightAt, leicht eingesenkt.
+  if (typeof window !== "undefined") {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    type PropSpot = { x: number; z: number; rot: number; s: number; sink: number };
+    const placeProp = (file: string, spots: PropSpot[], name: string, targetHeight: number) => {
+      if (!spots.length) return;
+      propLoader.load(`${propBase}models/${file}`, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const h = Math.max(0.001, box.max.y - box.min.y);
+        const fit = targetHeight / h;
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          if (phys.isMeshStandardMaterial) {
+            phys.roughness = Math.min(0.94, Math.max(phys.roughness, 0.42));
+            phys.envMapIntensity = 0.85;
+          }
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          parts.push({ geo, mat });
+        });
+        if (!parts.length) return;
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const s = fit * sp.s;
+            sc.set(s, s, s);
+            pv.set(sp.x, heightAt(sp.x, sp.z) - sp.sink, sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = `${name}_${pi}`;
+          group.add(im);
+        });
+        stats[name] = spots.length;
+      }, undefined, () => {
+        stats[name] = 0;
+      });
+    };
+
+    const hairpins: number[] = [];
+    for (let k = 8; k < road.length - 8; k += 6) {
+      if (Math.abs(road[k].curv) > 0.012) hairpins.push(k);
+    }
+    const paddockAnchor = Math.floor(m * 0.06);
+    const coneSpots: PropSpot[] = [];
+    const barrelSpots: PropSpot[] = [];
+    const crateSpots: PropSpot[] = [];
+    const benchSpots: PropSpot[] = [];
+    const woodBarrelSpots: PropSpot[] = [];
+
+    const sidePoint = (k: number, side: number, off: number) => {
+      const p = road[(k + road.length) % road.length];
+      return { x: p.x + p.nx * side * off, z: p.z + p.nz * side * off, rot: Math.atan2(p.tx, p.tz) };
+    };
+    const clearOfVillage = (x: number, z: number) => Math.hypot(x - villageCenter.x, z - villageCenter.z) > squareR + 6;
+
+    // Paddock nahe dem Landstrasse-Spawn: Kegel, Faesser, Kisten, Holzbank
+    for (let i = 0; i < 5; i++) {
+      const pt = sidePoint(paddockAnchor + i * 3, 1, ROAD_HALF_W + 3.2 + (i % 2) * 0.8);
+      if (!clearOfVillage(pt.x, pt.z)) continue;
+      coneSpots.push({ ...pt, s: 1, sink: 0.01 });
+    }
+    for (let i = 0; i < 3; i++) {
+      const pt = sidePoint(paddockAnchor + 2 + i * 2, 1, ROAD_HALF_W + 5.4);
+      if (!clearOfVillage(pt.x, pt.z)) continue;
+      barrelSpots.push({ ...pt, rot: pt.rot + i * 0.7, s: 1, sink: 0.02 });
+    }
+    for (let i = 0; i < 3; i++) {
+      const pt = sidePoint(paddockAnchor + 4 + i * 2, -1, ROAD_HALF_W + 4.6);
+      if (!clearOfVillage(pt.x, pt.z)) continue;
+      crateSpots.push({ ...pt, rot: pt.rot + 0.3 * i, s: 1.15, sink: 0.01 });
+    }
+    {
+      const pt = sidePoint(paddockAnchor + 8, 1, ROAD_HALF_W + 7.2);
+      if (clearOfVillage(pt.x, pt.z)) benchSpots.push({ ...pt, rot: pt.rot + Math.PI, s: 1, sink: 0.02 });
+      const wb = sidePoint(paddockAnchor + 10, 1, ROAD_HALF_W + 6.2);
+      if (clearOfVillage(wb.x, wb.z)) woodBarrelSpots.push({ ...wb, s: 1, sink: 0.02 });
+    }
+
+    // Haarnadel-Sicherheitszonen: Kegel aussen, Fass daneben
+    const usedHairpin: number[] = [];
+    for (const k of hairpins) {
+      if (usedHairpin.some((u) => Math.abs(u - k) < 28)) continue;
+      usedHairpin.push(k);
+      if (usedHairpin.length > 4) break;
+      const outside = road[k].curv > 0 ? -1 : 1;
+      for (let j = -1; j <= 1; j++) {
+        const pt = sidePoint(k + j * 4, outside, ROAD_HALF_W + 2.3);
+        if (ridx.nearest(pt.x, pt.z).d < ROAD_HALF_W + 1.6) continue;
+        coneSpots.push({ ...pt, s: 1, sink: 0.01 });
+      }
+      const bp = sidePoint(k, outside, ROAD_HALF_W + 3.6);
+      if (ridx.nearest(bp.x, bp.z).d >= ROAD_HALF_W + 2.2) barrelSpots.push({ ...bp, s: 1, sink: 0.02 });
+    }
+
+    // Felsbloecke an den Berghaengen, ausserhalb der Fahrbahn
+    const rockA: PropSpot[] = [];
+    const rockB: PropSpot[] = [];
+    let rockN = 0;
+    for (let k = 0; k < road.length && rockN < 16; k += 18) {
+      for (const side of [-1, 1]) {
+        if (hash2(k, side + 51, 121) > 0.62) continue;
+        const off = ROAD_HALF_W + 9.5 + hash2(k, side + 53, 122) * 16.0;
+        const x = road[k].x + road[k].nx * side * off;
+        const z = road[k].z + road[k].nz * side * off;
+        if (Math.abs(x) > WORLD_HALF - 6 || Math.abs(z) > WORLD_HALF - 6) continue;
+        if (ridx.nearest(x, z).d < ROAD_HALF_W + 7.5) continue;
+        if (Math.hypot(x - villageCenter.x, z - villageCenter.z) < squareR + 14) continue;
+        const spot: PropSpot = {
+          x, z,
+          rot: hash2(k, side + 55, 123) * 6.283,
+          s: 0.85 + hash2(k, side + 57, 124) * 0.7,
+          sink: 0.18,
+        };
+        if (rockN % 2 === 0) rockA.push(spot); else rockB.push(spot);
+        rockN++;
+      }
+    }
+
+    coneSpots.splice(5);
+    barrelSpots.splice(2);
+    crateSpots.splice(2);
+    rockA.splice(3);
+    rockB.splice(3);
+    placeProp("simready_cone.glb", coneSpots, "simreadyCones", 0.72);
+    placeProp("simready_barrel.glb", barrelSpots, "simreadyBarrels", 0.9);
+    placeProp("simready_crate.glb", crateSpots, "simreadyCrates", 0.55);
+    placeProp("ph_barrel_03_cc0.glb", woodBarrelSpots, "phBarrels", 0.92);
+    placeProp("ph_painted_wooden_bench_cc0.glb", benchSpots, "phBenches", 0.88);
+    placeProp("ph_rock_07_cc0.glb", rockA, "phRock07", 1.7);
+    placeProp("ph_rock_09_cc0.glb", rockB, "phRock09", 1.35);
+  }
 
   const update = (dt: number, carPos: THREE.Vector3) => {
     grassUniforms.uTime.value += dt;

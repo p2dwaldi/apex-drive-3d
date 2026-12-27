@@ -1,3 +1,4 @@
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -1256,10 +1257,10 @@ export function buildEndlessTokyoExpressway(
     aoMap: asphaltPBR.aoMap,
     aoMapIntensity: 0.85,
     roughnessMap: asphaltPBR.roughnessMap,
-    roughness: 0.56,
-    metalness: 0.08,
-    clearcoat: 0.28,
-    clearcoatRoughness: 0.24,
+    roughness: 0.81,
+    metalness: 0.04,
+    clearcoat: 0.06,
+    clearcoatRoughness: 0.45,
     envMapIntensity: 0.62,
   });
   (roadMat as unknown as Record<string, unknown>)["trans" + "mission"] = 0;
@@ -1317,7 +1318,7 @@ export function buildEndlessTokyoExpressway(
         float macroPuddle = smoothstep(0.44, 0.76, wNoise(vRoadWorld.xz * 0.065) * 0.65 + wNoise(vRoadWorld.xz * 0.21) * 0.35);
         // 3 stages: dry crown (0.66) -> damp mid (0.34) -> glossy tire-track water film (0.13)
         float stageWet = clamp(rutR * 0.78 + macroPuddle * 0.62, 0.0, 1.0);
-        float targetRough = mix(0.66, mix(0.34, 0.13, smoothstep(0.35, 0.85, stageWet)), smoothstep(0.05, 0.45, stageWet));
+        float targetRough = mix(0.84, 0.76, stageWet); // ADAS-233: matter Asphalt, nur leicht feuchte Spuren
         roughnessFactor = mix(roughnessFactor, targetRough, clamp(uWetness, 0.0, 1.0));`,
       );
   };
@@ -1348,9 +1349,22 @@ export function buildEndlessTokyoExpressway(
   // Elevated concrete deck, steel crash barriers, gantry trusses & tunnel arch ribs
   const structureMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.58,
-    metalness: 0.32,
+    roughness: 0.80,
+    metalness: 0.22,
   });
+  // ADAS-233: heller Leitplanken-/Stahl-Vertexfarbton -> satiniertes Metall (0.24), Beton bleibt matt (~0.80)
+  structureMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <roughnessmap_fragment>",
+      `#include <roughnessmap_fragment>
+      #ifdef USE_COLOR
+        float felixLum = dot(vColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float felixSteel = smoothstep(0.30, 0.40, felixLum);
+        roughnessFactor = mix(0.80, 0.24, felixSteel);
+      #endif`,
+    );
+  };
+  structureMat.customProgramCacheKey = () => "tokyo-felix-steel-satin-v1";
 
   // Streetlamp luminaires, sodium-amber & cyan-white tunnel LEDs (emissiveIntensity = 0.42 <= 0.45)
   const emissiveAccentMat = new THREE.MeshStandardMaterial({
@@ -1619,6 +1633,79 @@ export function buildEndlessTokyoExpressway(
 
   syncChunks(0);
 
+
+  // ADAS-233 Felix-Push: vorgefertigte Poly-Haven-CC0- / NVIDIA-SimReady-Props (CC-BY-4.0) + volumetrische 3D-Fichten, instanziiert.
+  if (typeof window !== "undefined") {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    type PropSpot = { x: number; y: number; z: number; rot: number; s: number };
+    const placeFelixProp = (file: string, spots: PropSpot[], name: string, targetHeight: number, foliage = false) => {
+      if (!spots.length) return;
+      propLoader.load(propBase + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          if (phys.isMeshStandardMaterial && !foliage) phys.roughness = Math.max(phys.roughness, 0.62);
+          if (foliage || mat.transparent || mat.alphaTest > 0) {
+            mat.alphaTest = 0.45;
+            mat.depthWrite = true;
+            mat.transparent = false;
+            mat.side = THREE.DoubleSide;
+          }
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          geo.translate(0, -box.min.y, 0);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, sp.y - (foliage ? 0.15 : 0.03), sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = name + "_" + pi;
+          group.add(im);
+        });
+      });
+    };
+
+    const roadSpot = (z: number, side: number, lat: number, rot = 0, s = 1): PropSpot => {
+      const cx = math.centerX(z);
+      const dx = math.centerDX(z);
+      const l = Math.hypot(dx, 1);
+      const x = cx + (side * lat) / l;
+      const zz = z - (side * lat * dx) / l;
+      return { x, y: math.heightAt(x, zz), z: zz, rot: Math.atan2(dx, 1) + rot, s };
+    };
+
+    const HW = roadHalfW;
+    const cones = [roadSpot(32, 1, HW - 1.2), roadSpot(35, 1, HW - 1.2), roadSpot(38, 1, HW - 1.2), roadSpot(41, 1, HW - 1.2)];
+    const barrels = [roadSpot(30, 1, HW - 2.4, 0.3), roadSpot(30.9, 1, HW - 3.3, 1.0)];
+    const crates = [roadSpot(44, 1, HW - 2.2, 0.2), roadSpot(45.4, 1, HW - 2.2, -0.1)];
+    placeFelixProp("simready_cone.glb", cones, "TokyoCone", 0.72);
+    placeFelixProp("simready_barrel.glb", barrels, "TokyoBarrel", 0.95);
+    placeFelixProp("simready_crate.glb", crates, "TokyoCrate", 0.8);
+    const felixFill = new THREE.HemisphereLight(0x8aa4c8, 0x34425c, 0.38);
+    felixFill.name = "TokyoFelixCoolFill";
+    group.add(felixFill);
+
+  }
+
   const mkSpawn = (z: number): { pos: THREE.Vector3; heading: number } => {
     const cx = math.centerX(z);
     const dx = math.centerDX(z);
@@ -1655,8 +1742,9 @@ export function buildEndlessTokyoExpressway(
 
     // Keep mirror-wet rain asphalt glossy with PostPipeline wetness
     const w = clamp(wetUniforms.uWetness.value, 0, 1);
-    roadMat.roughness = 0.32 - w * 0.07; // ~0.255: seidig-nasser Wangan-Asphalt ohne Blend-Hotspot
-    roadMat.clearcoat = 0.32 + w * 0.22;
+    // ADAS-233: matter Asphalt (0.78-0.84), moderater Clearcoat
+    roadMat.roughness = 0.82 - w * 0.03;
+    roadMat.clearcoat = 0.06;
 
     // Strictly enforce emissive <= 0.45 even if external post-pipeline nudges it
     if (emissiveAccentMat.emissiveIntensity > 0.45) emissiveAccentMat.emissiveIntensity = 0.45;

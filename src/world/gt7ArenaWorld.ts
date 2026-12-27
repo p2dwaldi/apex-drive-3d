@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { LoadedAssets } from "./assets";
 import { RoadSample, WorldRefs } from "./swissWorld";
 
 /**
  * Handcrafted High-End GT7 / The Crew 2 Multi-Zone Motorsport Stadium Arena
- * - Loads Blender-sculpted `models/gt7_arena.glb` (31,460 Tris, 100 % Cycles AO, 0 Transmission)
+ * - Loads Blender-sculpted `models/apex_stunt_arena.glb` (31,460 Tris, 100 % Cycles AO, 0 Transmission)
  * - Exact analytical heightAt(x, z) matching X-Cross Stunt Ramps + NE Banked Drift Corner
  * - 3 active AI rival cars (V8 Fastback 69, Group-B Rally Turbo, 4x4 Baja Trophy) with arcade chase/drift AI & ramming bounce physics
  * - 48 smashable destruction props (crates, stunt boards, cones, tire stacks) with gravity, spin & bounce (Zero-GC InstancedMesh)
@@ -385,7 +386,7 @@ export function buildGt7ArenaWorld(_assets: LoadedAssets): Gt7ArenaWorldRefs {
   group.add(floodRearBounce);
 
   // ============================================================================
-  // LOAD HANDCRAFTED HIGH-END BLENDER ARENA GLB (public/models/gt7_arena.glb)
+  // LOAD HANDCRAFTED HIGH-END BLENDER ARENA GLB (public/models/apex_stunt_arena.glb)
   // ============================================================================
   const gltfLoader = new GLTFLoader();
   const arenaHolder = new THREE.Group();
@@ -393,7 +394,7 @@ export function buildGt7ArenaWorld(_assets: LoadedAssets): Gt7ArenaWorldRefs {
   group.add(arenaHolder);
 
   gltfLoader.load(
-    `${base}models/gt7_arena.glb`,
+    `${base}models/apex_stunt_arena.glb`,
     (gltf) => {
       const root = gltf.scene;
       root.traverse((obj) => {
@@ -415,6 +416,10 @@ export function buildGt7ArenaWorld(_assets: LoadedAssets): Gt7ArenaWorldRefs {
               std.roughnessMap = null;
               std.envMapIntensity = 0.55;
             }
+            // ADAS-233: satinierter Stahl (0.24) gegen matten Asphalt/Beton
+            if (std.metalness >= 0.25 && !/Glass|Lamp|Light|Glow/i.test(std.name || "")) {
+              std.roughness = 0.24;
+            }
             if (/Asphalt/i.test(std.name || "")) {
               std.roughness = 0.94;
               std.metalness = 0.0;
@@ -430,7 +435,7 @@ export function buildGt7ArenaWorld(_assets: LoadedAssets): Gt7ArenaWorldRefs {
     },
     undefined,
     (err) => {
-      console.warn("[gt7ArenaWorld] Failed to load gt7_arena.glb:", err);
+      console.warn("[gt7ArenaWorld] Failed to load apex_stunt_arena.glb:", err);
     }
   );
 
@@ -594,7 +599,7 @@ export function buildGt7ArenaWorld(_assets: LoadedAssets): Gt7ArenaWorldRefs {
     tire: new THREE.InstancedMesh(tirePropGeo, tirePropMat, counts.tire),
   };
   for (const k of Object.keys(propMeshes) as PropKind[]) {
-    propMeshes[k].castShadow = true;
+    propMeshes[k].castShadow = false; // ADAS-233 Budget: kleine Smash-Props ohne eigenen Schattenwurf
     propMeshes[k].receiveShadow = true;
     group.add(propMeshes[k]);
   }
@@ -828,6 +833,50 @@ export function buildGt7ArenaWorld(_assets: LoadedAssets): Gt7ArenaWorldRefs {
             foundWheels.push(node);
           }
         });
+        // ADAS-233 Budget: GLB-Primitives mit gleichem Material je Parent zusammenfassen (weniger DC, gleiche Optik).
+        // Rad-Knoten bleiben unangetastet, damit die Raddrehung erhalten bleibt.
+        model.updateMatrixWorld(true);
+        const mergeParents: THREE.Object3D[] = [];
+        model.traverse((node) => {
+          if (node.children.some((c) => (c as THREE.Mesh).isMesh)) mergeParents.push(node);
+        });
+        for (const parent of mergeParents) {
+          const buckets = new Map<THREE.Material, THREE.Mesh[]>();
+          for (const child of parent.children) {
+            const mesh = child as THREE.Mesh;
+            if (!mesh.isMesh || Array.isArray(mesh.material) || mesh.children.length > 0) continue;
+            if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) continue;
+            if (/wheel|tire|rim/i.test(mesh.name) || /wheel/i.test(parent.name)) continue;
+            const list = buckets.get(mesh.material) ?? [];
+            list.push(mesh);
+            buckets.set(mesh.material, list);
+          }
+          for (const [mat, meshes] of buckets) {
+            if (meshes.length < 2) continue;
+            const geos = meshes.map((m) => {
+              const g = m.geometry.clone();
+              m.updateMatrix();
+              g.applyMatrix4(m.matrix);
+              for (const key of Object.keys(g.attributes)) {
+                if (!["position", "normal", "uv", "uv1", "color"].includes(key)) g.deleteAttribute(key);
+              }
+              if (!g.attributes.normal) g.computeVertexNormals();
+              return g.index ? g.toNonIndexed() : g;
+            });
+            const merged = mergeGeometries(geos, false);
+            for (const g of geos) g.dispose();
+            if (!merged) continue;
+            const mergedMesh = new THREE.Mesh(merged, mat);
+            mergedMesh.name = (meshes[0].name || "RivalPart") + "_Merged";
+            mergedMesh.castShadow = false;
+            mergedMesh.receiveShadow = true;
+            for (const m of meshes) {
+              parent.remove(m);
+              m.geometry.dispose();
+            }
+            parent.add(mergedMesh);
+          }
+        }
         rival.wheels = foundWheels;
         rival.placeholder.visible = false;
         rival.root.add(model);
@@ -881,6 +930,7 @@ export function buildGt7ArenaWorld(_assets: LoadedAssets): Gt7ArenaWorldRefs {
   };
 
   const update = (rawDt: number, carPos: THREE.Vector3) => {
+    tuneDetailShadows();
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     grassUniforms.uTime.value += dt;
     grassUniforms.uCar.value.copy(carPos);
@@ -1138,11 +1188,98 @@ export function buildGt7ArenaWorld(_assets: LoadedAssets): Gt7ArenaWorldRefs {
     }
   };
 
+  // ADAS-233 Budget: kleine NSX-Detailteile (Sattel, Scheiben, Interieur, Leuchten) werfen in der Arena keinen eigenen Schattenwurf.
+  // Die Silhouette bleibt ueber Karosserie, Dach, Raeder und Fahrer erhalten; beim Verlassen der Arena wird der Originalzustand wiederhergestellt.
+  const shadowRestore: THREE.Mesh[] = [];
+  const detailShadowRe = /Caliper|BrakeDisc|DashGauges|Interior|SteeringWheel|Headlight|Taillight|Brakelight|LampBezel|Reflector|Exhaust|Diffuser|Grille|Seams|Mirror|CarbonTrim|HoodVent|FrontIntake|FrontLip|SideIntake|WheelLiners|TailFrame/i;
+  const tuneDetailShadows = () => {
+    const parent = group.parent;
+    if (!parent || shadowRestore.length) return;
+    parent.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.castShadow) return;
+      let root: THREE.Object3D = mesh;
+      while (root.parent && root.parent !== parent) root = root.parent;
+      if (root === group) return;
+      const label = (mesh.name || "") + " " + (mesh.parent ? mesh.parent.name || "" : "");
+      if (!/NSX|Wheel_|Caliper|SteeringWheel|Driver/i.test(label + " " + root.name)) return;
+      if (!detailShadowRe.test(label)) return;
+      mesh.castShadow = false;
+      shadowRestore.push(mesh);
+    });
+  };
+
   const dispose = () => {
-    for (const g of disposableGeos) g.dispose();
+    for (const m of shadowRestore) m.castShadow = true;
+    shadowRestore.length = 0;
     for (const m of disposableMats) m.dispose();
     for (const t of loadedTextures) t.dispose();
   };
+
+
+  // ADAS-233 Felix-Push: vorgefertigte Poly-Haven-CC0- / NVIDIA-SimReady-Props (CC-BY-4.0) + volumetrische 3D-Fichten, instanziiert.
+  if (typeof window !== "undefined") {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    type PropSpot = { x: number; y: number; z: number; rot: number; s: number };
+    const placeFelixProp = (file: string, spots: PropSpot[], name: string, targetHeight: number, foliage = false) => {
+      if (!spots.length) return;
+      propLoader.load(propBase + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          if (phys.isMeshStandardMaterial && !foliage) phys.roughness = Math.max(phys.roughness, 0.62);
+          if (foliage || mat.transparent || mat.alphaTest > 0) {
+            mat.alphaTest = 0.45;
+            mat.depthWrite = true;
+            mat.transparent = false;
+            mat.side = THREE.DoubleSide;
+          }
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          geo.translate(0, -box.min.y, 0);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, sp.y - (foliage ? 0.15 : 0.03), sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = name + "_" + pi;
+          group.add(im);
+        });
+      });
+    };
+
+    const arenaSpot = (x: number, z: number, rot = 0, s = 1): PropSpot => ({ x, y: arenaHeightAt(x, z), z, rot, s });
+    const cones = [arenaSpot(-15.5, 52), arenaSpot(-15.5, 49.5), arenaSpot(-15.5, 47), arenaSpot(15.5, 52), arenaSpot(15.5, 49.5)];
+    const barrels = [arenaSpot(-19.5, 50, 0.3), arenaSpot(-19.5, 48.6, 1.1)];
+    const crates = [arenaSpot(-21.5, 45, 0.15), arenaSpot(21.5, 45, 0.2)];
+    const woodBarrels = [arenaSpot(19.5, 48, 0.5), arenaSpot(20.4, 47.1, 1.3)];
+    const benches = [arenaSpot(-23.5, 49, Math.PI * 0.5), arenaSpot(23.5, 49, -Math.PI * 0.5)];
+    placeFelixProp("simready_cone.glb", cones, "Gt7Cone", 0.72);
+    placeFelixProp("simready_barrel.glb", barrels, "Gt7Barrel", 0.95);
+    placeFelixProp("simready_crate.glb", crates, "Gt7Crate", 0.8);
+    placeFelixProp("ph_barrel_03_cc0.glb", woodBarrels, "Gt7PhBarrel", 0.92);
+    placeFelixProp("ph_painted_wooden_bench_cc0.glb", benches, "Gt7Bench", 0.88);
+
+  }
 
   return {
     group,

@@ -39,6 +39,7 @@ export class NsxPhysics {
   rpm = IDLE;
   wheelSpin = 0;
   bodyRoll = 0; bodyPitch = 0;
+  vy = 0; airborne = false; airTime = 0; suspDip = 0; suspVel = 0; kickerCooldown = 0; slopePitch = 0;
   driftAngle = 0;
   slipRear = 0;
   braking = false;
@@ -61,6 +62,7 @@ export class NsxPhysics {
     this.heading = heading;
     this.vx = this.vz = 0; this.yawRate = 0; this.gear = 1; this.rpm = IDLE;
     this.bodyRoll = this.bodyPitch = 0; this.driftBlend = 0;
+    this.vy = 0; this.airborne = false; this.airTime = 0; this.suspDip = 0; this.suspVel = 0; this.kickerCooldown = 0;
   }
 
   get kmh() { return Math.abs(this.speed) * 3.6; }
@@ -197,7 +199,7 @@ export class NsxPhysics {
     this.pos.z += this.vz * dt;
 
     const isGt7Arena = Boolean((this.world as unknown as { getArenaHudState?: unknown }).getArenaHudState);
-    const isEndless = Boolean((this.world as unknown as { updateStream?: unknown }).updateStream);
+    const isEndless = Boolean((this.world as unknown as { updateStream?: unknown; stageLengthMeters?: unknown }).updateStream || (this.world as unknown as { stageLengthMeters?: unknown }).stageLengthMeters);
     if (isGt7Arena) {
       const LIM = 88;
       if (this.pos.x > LIM) { this.pos.x = LIM; this.vx *= -0.35; }
@@ -209,13 +211,58 @@ export class NsxPhysics {
       if (rr > 205) { this.pos.x *= 205 / rr; this.pos.z *= 205 / rr; this.vx *= 0.5; this.vz *= 0.5; }
     }
 
-    // Boden (unterstuetzt auch mehrstoeckige Vertikal-Arenen mit heightAtWithHint)
+    // Boden + Downhill-Schwerkraft, Kicker-Spruenge & 2-Rad-Federungs-Dip (Cross-Toeff vs E-Scooter)
     const hintFn = (this.world as unknown as { heightAtWithHint?: (x: number, z: number, curY: number) => number }).heightAtWithHint;
+    const kickerFn = (this.world as unknown as { kickerImpulseAt?: (x: number, z: number) => number }).kickerImpulseAt;
     const gy = hintFn ? hintFn(this.pos.x, this.pos.z, this.pos.y) : this.world.heightAt(this.pos.x, this.pos.z);
-    this.pos.y += (gy - this.pos.y) * Math.min(1, dt * 14);
     const ahead = this.world.heightAt(this.pos.x + fwdX * 1.3, this.pos.z + fwdZ * 1.3);
     const behind = this.world.heightAt(this.pos.x - fwdX * 1.3, this.pos.z - fwdZ * 1.3);
     const slopePitch = Math.atan2(behind - ahead, 2.6);
+    this.slopePitch = slopePitch;
+
+    // Downhill gravity boost on steep descents (e.g. Foldline Sky Bridge > 70 km/h naturally!)
+    if (slopePitch > 0.025 && u >= -1) {
+      u += Math.sin(slopePitch) * 14.5 * dt;
+    }
+
+    if (this.kickerCooldown > 0) this.kickerCooldown = Math.max(0, this.kickerCooldown - dt);
+    if (kickerFn) {
+      const kImp = kickerFn(this.pos.x, this.pos.z);
+      if (kImp > 0 && !this.airborne && this.kickerCooldown <= 0 && u > 8) {
+        this.vy = kImp * clamp(u / 26, 0.55, 1.35);
+        this.airborne = true;
+        this.airTime = 0;
+        this.kickerCooldown = 0.9;
+      }
+      if (this.airborne) {
+        this.airTime += dt;
+        this.vy -= 19.6 * dt;
+        this.pos.y += this.vy * dt;
+        if (this.pos.y <= gy) {
+          const impactVy = Math.abs(this.vy);
+          this.pos.y = gy;
+          this.vy = 0;
+          this.airborne = false;
+          // Distinct landing suspension dip: plush & deep on Cross-Toeff vs crisp & snappy on E-Scooter!
+          const dipScale = this.rig.isScooter ? 0.011 : 0.026;
+          const maxDip = this.rig.isScooter ? 0.095 : 0.24;
+          this.suspVel -= clamp(impactVy * dipScale * 9.5, 0.5, maxDip * 14);
+        }
+      } else {
+        this.pos.y += (gy - this.pos.y) * Math.min(1, dt * 15);
+      }
+    } else {
+      this.airborne = false;
+      this.vy = 0;
+      this.pos.y += (gy - this.pos.y) * Math.min(1, dt * 14);
+    }
+
+    // Damped spring-mass suspension recovery
+    const omega = this.rig.isScooter ? 22 : 12;
+    const damp = this.rig.isScooter ? 0.72 : 0.62;
+    const suspAcc = -omega * omega * this.suspDip - 2 * damp * omega * this.suspVel;
+    this.suspVel += suspAcc * dt;
+    this.suspDip = clamp(this.suspDip + this.suspVel * dt, this.rig.isScooter ? -0.10 : -0.25, 0.06);
     const left = this.world.heightAt(this.pos.x - rgtX * 0.8, this.pos.z - rgtZ * 0.8);
     const right = this.world.heightAt(this.pos.x + rgtX * 0.8, this.pos.z + rgtZ * 0.8);
     const slopeRoll = Math.atan2(right - left, 1.6);
@@ -245,11 +292,12 @@ export class NsxPhysics {
 
   applyToRig() {
     const root = this.rig.root;
-    root.position.copy(this.pos);
+    root.position.set(this.pos.x, this.pos.y + this.suspDip, this.pos.z);
     root.rotation.set(0, this.heading, 0);
     this.rig.body.rotation.set(this.bodyPitch, 0, this.bodyRoll);
     if (this.rig.isBike) {
       if (this.rig.handlebar) this.rig.handlebar.rotation.set(0, this.steerAngle * 0.85, 0);
+      if (this.rig.fppHandlebar) this.rig.fppHandlebar.rotation.set(0, this.steerAngle * 0.65, 0);
       if (this.rig.frontWheel) this.rig.frontWheel.rotation.set(this.wheelSpin, 0, 0);
       if (this.rig.rearWheel) this.rig.rearWheel.rotation.set(this.wheelSpin, 0, 0);
       return;

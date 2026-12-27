@@ -1,5 +1,10 @@
+import { createFelixSkyDome } from "./felixSky";
 import * as THREE from "three";
+import { buildVolumetricSpruceGeo, applyNeedleSprayMaterial } from "./volumetricFoliage";
+import { buildEndlessGrassPool } from "./grassField";
+import { enhanceMicroRelief } from "./microRelief";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { buildEndlessRoadsidePolish } from "./grovescapeRoadside";
 
 /**
@@ -703,28 +708,7 @@ function addBoxPart(
   box.dispose();
 }
 
-function addCanopyCard(
-  parts: THREE.BufferGeometry[],
-  w: number,
-  h: number,
-  px: number,
-  py: number,
-  pz: number,
-  rotY: number,
-  rotX: number,
-  r: number,
-  g: number,
-  b: number,
-): void {
-  const plane = new THREE.PlaneGeometry(w, h);
-  if (rotX !== 0) plane.rotateX(rotX);
-  if (rotY !== 0) plane.rotateY(rotY);
-  plane.translate(px, py, pz);
-  parts.push(prepColoredGeo(plane, r, g, b));
-  plane.dispose();
-}
-
-// Towering grooved Giant California Redwood with real layered alpha-textured branch canopies (ZERO cones!)
+// Towering grooved Giant California Redwood with real volumetric 3D layered bough whorls (ZERO flat cards, ZERO cones!)
 function addGiantRedwood(
   structParts: THREE.BufferGeometry[],
   canopyParts: THREE.BufferGeometry[],
@@ -749,51 +733,23 @@ function addGiantRedwood(
   structParts.push(prepColoredGeo(trunk, 0.44, 0.23, 0.15));
   trunk.dispose();
 
-  // Multi-tiered horizontal & angled overlapping Redwood branch bough canopies (ZERO cone shapes!)
-  const tierCount = 7;
-  for (let t = 0; t < tierCount; t++) {
-    const frac = t / (tierCount - 1);
-    const ty = py + trunkH * (0.38 + frac * 0.56);
-    const spread = (6.8 - frac * 2.4) * scale;
-    const shade = 0.72 + frac * 0.3;
-    const baseAngle = hash1(seed + t * 19, 29) * Math.PI * 2;
-    for (let k = 0; k < 5; k++) {
-      const ang = baseAngle + (k * Math.PI * 2) / 3;
-      const bx = px + Math.cos(ang) * spread * 0.45;
-      const bz = pz + Math.sin(ang) * spread * 0.45;
-      // Gently drooping layered Redwood bough plane
-      addCanopyCard(
-        canopyParts,
-        spread * 1.15,
-        spread * 0.72,
-        bx,
-        ty,
-        bz,
-        ang + Math.PI * 0.5,
-        0.85 + (k % 3) * 0.18,
-        0.12 * shade,
-        0.28 * shade,
-        0.13 * shade,
-      );
-      // vertical bough card for depth instead of flat pancake discs
-      addCanopyCard(
-        canopyParts,
-        spread * 0.95,
-        spread * 0.62,
-        bx,
-        ty - spread * 0.12,
-        bz,
-        ang,
-        1.35,
-        0.10 * shade,
-        0.24 * shade,
-        0.11 * shade,
-      );
-    }
-  }
+  // Volumetric 3D multi-tier sculpted Redwood crown (scalloped drooping bough whorls, ZERO flat cards!)
+  const shade = 0.85 + hash1(seed + 7, 29) * 0.25;
+  const crownH = trunkH * 0.72;
+  const crownW = (5.4 + hash1(seed + 13, 31) * 1.6) * scale;
+  const crown = buildVolumetricSpruceGeo(
+    crownH,
+    crownW,
+    [0.10 * shade, 0.26 * shade, 0.12 * shade],
+    5,
+  );
+  crown.rotateY(hash1(seed + 19, 37) * Math.PI * 2);
+  crown.translate(px, py + trunkH * 0.30, pz);
+  if (!crown.getAttribute("uv2")) crown.setAttribute("uv2", crown.getAttribute("uv").clone());
+  canopyParts.push(crown);
 }
 
-// Lush mossy sword-fern frond cluster along road embankments
+// Lush mossy 3D sword-fern frond cluster along road embankments (curved 3D wedges, ZERO flat X-cards!)
 function addFernCluster(
   canopyParts: THREE.BufferGeometry[],
   px: number,
@@ -802,22 +758,25 @@ function addFernCluster(
   scale: number,
   seed: number,
 ): void {
-  const baseA = hash1(seed, 43) * Math.PI;
-  for (let k = 0; k < 2; k++) {
-    addCanopyCard(
-      canopyParts,
-      2.2 * scale,
-      1.35 * scale,
-      px,
-      py + 0.55 * scale,
-      pz,
-      baseA + (k * Math.PI) / 2,
-      (k === 0 ? 0.25 : -0.25),
-      0.24,
-      0.46,
-      0.19,
-    );
+  const baseA = hash1(seed, 43) * Math.PI * 2;
+  const fern = new THREE.IcosahedronGeometry(0.92 * scale, 0);
+  const pos = fern.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const a = Math.atan2(z, x);
+    const frond = 0.75 + 0.38 * Math.cos(a * 5 + baseA);
+    pos.setXYZ(i, x * 1.35 * frond, y * 0.58 * (y < 0 ? 0.3 : 1.0), z * 1.35 * frond);
   }
+  fern.translate(px, py + 0.34 * scale, pz);
+  const fernGeo = prepColoredGeo(fern, 0.20, 0.42, 0.16);
+  // Pin fern UVs to the opaque reserve texel so the alpha-tested needle spray keeps ferns solid
+  {
+    const fuv = fernGeo.getAttribute("uv") as THREE.BufferAttribute;
+    for (let i = 0; i < fuv.count; i++) fuv.setXY(i, 0.75, 0.5);
+    fuv.needsUpdate = true;
+  }
+  canopyParts.push(fernGeo);
+  fern.dispose();
 }
 
 // ---------------------------------------------------------------------------
@@ -1026,7 +985,9 @@ function buildRedwoodChunk(
   }
 
   // 4) Towering Giant California Redwoods + Lush Sword-Fern Embankments (ZERO cone trees!)
-  const treeCount = segKind === "creek_bridge" ? 4 : 8;
+  // ADAS-232: prozedurale Redwoods (Stamm + Buttress) gar nicht mehr erzeugen -> keine kahlen Zahnstocher-Staemme.
+  // Die vollen 24-m-GLB-Redwoods (tree_pacific_redwood_aaa) uebernehmen den Wald.
+  const treeCount = 0;
   for (let t = 0; t < treeCount; t++) {
     const rIdx = clamp(Math.floor((t + 0.5) * (segCount / treeCount)), 0, segCount);
     const ring = rings[rIdx];
@@ -1207,13 +1168,14 @@ export function buildEndlessPacificRedwoods(
     aoMap: asphaltPBR.aoMap,
     aoMapIntensity: 0.85,
     roughnessMap: asphaltPBR.roughnessMap,
-    roughness: 0.86,
+    roughness: 0.82,
     metalness: 0.02,
-    clearcoat: 0.0,
-    clearcoatRoughness: 0.6,
-    envMapIntensity: 0.28,
+    clearcoat: 0.04,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 0.58,
     transmission: 0,
   });
+  enhanceMicroRelief(roadMat, "asphalt", 16, 16, 0.04);
 
 
   const mossCanvas = document.createElement("canvas");
@@ -1237,7 +1199,7 @@ export function buildEndlessPacificRedwoods(
     bumpMap: mossTex,
     bumpScale: 0.12,
     vertexColors: true,
-    roughness: 0.94,
+    roughness: 0.86,
     metalness: 0.0,
     polygonOffset: true,
     polygonOffsetFactor: 2,
@@ -1259,13 +1221,11 @@ export function buildEndlessPacificRedwoods(
   });
 
   const canopyMat = new THREE.MeshStandardMaterial({
-    map: canopyTex,
     vertexColors: true,
-    alphaTest: 0.38,
-    side: THREE.DoubleSide,
-    roughness: 0.8,
-    metalness: 0.02,
+    roughness: 0.88,
+    metalness: 0.0,
   });
+  applyNeedleSprayMaterial(canopyMat as THREE.MeshStandardMaterial);
 
   const sunbeamMat = new THREE.MeshBasicMaterial({
     map: sunbeamTex,
@@ -1287,14 +1247,19 @@ export function buildEndlessPacificRedwoods(
 
   // --- Global Persistent Environment Meshes (4 DC total) ---
 
-  const skyGeo = new THREE.SphereGeometry(900, 28, 16);
-  const skyMat = new THREE.MeshBasicMaterial({
-    map: skyTex,
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
+  const felixSky = createFelixSkyDome({
+    radius: 900,
+    sunDir: new THREE.Vector3(0.72, 0.28, -0.62).normalize(),
+    zenithColor: 0x123062,
+    midSkyColor: 0x406c9e,
+    horizonColor: 0xdfbe9c,
+    cloudWarmColor: 0xffead0,
+    cloudShadowColor: 0x5c6e86,
+    cloudCoverage: 0.52,
   });
-  const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  const skyGeo = felixSky.geometry;
+  const skyMat = felixSky.material;
+  const skyDome = felixSky.mesh;
   skyDome.name = "PacificMistSkyDome";
   group.add(skyDome);
 
@@ -1496,10 +1461,131 @@ export function buildEndlessPacificRedwoods(
     coastal: true,
     seed: 47,
   });
+  roadsidePolish.clusters.visible = false;
+  roadsidePolish.clusters.count = 0;
   group.add(roadsidePolish.group);
   stats.roadsideClusters = roadsidePolish.counts.clusters;
   stats.roadsideKmPosts = roadsidePolish.counts.kmPosts;
   stats.roadsideBarriers = roadsidePolish.counts.barriers;
+
+  // Wind-swaying instanced roadside fern/grass pool (1 DC, <= 1,560 tris)
+  const grassPool = buildEndlessGrassPool({
+    heightAt: math.heightAt,
+    minLat: roadHalfW + 1.05,
+    maxLat: roadHalfW + 6.5,
+    poolSize: 260,
+    tintHex: 0xa6cc8c,
+    seed: 67,
+    grassUniforms,
+  });
+  group.add(grassPool.mesh);
+  stats.grassTufts = 260;
+
+  // Felix-Push: echte 3D-Redwoods + Poly-Haven-Felsen im Sichtfenster, prozedurale Kronen ausblenden.
+  const REDWOOD_GLB_CAP = 18; // trim ~13k tris: endless_redwoods <= 132k
+  const redwoodGlbParts: THREE.InstancedMesh[] = [];
+  const rockGlbParts: THREE.InstancedMesh[] = [];
+  let redwoodGlbReady = false;
+  let lastHeroChunk = Number.NaN;
+  const hideProceduralCanopy = () => {
+    for (const ch of activeChunks.values()) {
+      ch.group.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh && mesh.material === canopyMat) mesh.visible = false;
+      });
+    }
+  };
+  const heroMtx = new THREE.Matrix4();
+  const heroQ = new THREE.Quaternion();
+  const heroS = new THREE.Vector3();
+  const heroP = new THREE.Vector3();
+  const heroUp = new THREE.Vector3(0, 1, 0);
+  const syncRedwoodHero = (carPos: THREE.Vector3) => {
+    hideProceduralCanopy();
+    if (!redwoodGlbReady || road.length < 8) return;
+    const cIdx = Math.floor(carPos.z / chunkLen);
+    if (cIdx === lastHeroChunk) return;
+    lastHeroChunk = cIdx;
+    const n = REDWOOD_GLB_CAP;
+    for (let i = 0; i < n; i++) {
+      // Gestaffelt: innere Reihe nah am Strassenrand, aeussere Reihe tiefer im Wald, entlang des ganzen Sichtfensters
+      // Sichtbarer Bereich: Fenster beginnt 2 Chunks hinter dem Auto (~17 %), dicht gestaffelt bis ~78 % des Fensters
+      const tNorm = (i + 0.5) / n;
+      const ri = Math.min(road.length - 1, Math.floor((0.15 + tNorm * 0.63) * (road.length - 1)));
+      const rp = road[ri];
+      const side = i % 2 === 0 ? -1 : 1;
+      const row = Math.floor(i / 2) % 3;
+      const lat = side * (roadHalfW + 6.0 + row * 5.5 + ((i * 7) % 3) * 1.1);
+      const x = rp.x + rp.nx * lat;
+      const z = rp.z + rp.nz * lat;
+      const y = math.heightAt(x, z) - 0.15;
+      heroQ.setFromAxisAngle(heroUp, i * 0.73);
+      const sc = 0.92 + (i % 5) * 0.05;
+      heroS.set(sc, sc, sc);
+      heroP.set(x, y, z);
+      heroMtx.compose(heroP, heroQ, heroS);
+      for (const im of redwoodGlbParts) im.setMatrixAt(i, heroMtx);
+    }
+    for (const im of redwoodGlbParts) {
+      im.count = n;
+      im.instanceMatrix.needsUpdate = true;
+    }
+    const rn = Math.min(6, rockGlbParts.length ? 6 : 0);
+    for (let i = 0; i < rn; i++) {
+      const ri = Math.min(road.length - 1, Math.floor((i + 0.3) * (road.length / rn)));
+      const rp = road[ri];
+      const side = i % 2 === 0 ? 1 : -1;
+      const lat = side * (roadHalfW + 4.2 + (i % 3) * 1.6);
+      const x = rp.x + rp.nx * lat;
+      const z = rp.z + rp.nz * lat;
+      heroQ.setFromAxisAngle(heroUp, i * 1.1);
+      heroS.set(1.3, 1.1, 1.3);
+      heroP.set(x, math.heightAt(x, z) - 0.25, z);
+      heroMtx.compose(heroP, heroQ, heroS);
+      for (const im of rockGlbParts) im.setMatrixAt(i, heroMtx);
+    }
+    for (const im of rockGlbParts) {
+      im.count = rn;
+      im.instanceMatrix.needsUpdate = true;
+    }
+  };
+  const loadHeroGlb = (file: string, cap: number, bucket: THREE.InstancedMesh[], needleAware: boolean, name: string) => {
+    const base = import.meta.env.BASE_URL ?? "/";
+    new GLTFLoader().load(`${base}models/${file}`, (gltf) => {
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+        const mat = srcMat.clone();
+        const needle = needleAware && (/needle|leaf|foliage/i.test(srcMat.name || "") || srcMat.transparent || srcMat.alphaTest > 0);
+        if (needle) {
+          mat.alphaTest = 0.45;
+          mat.transparent = false;
+          mat.depthWrite = true;
+          mat.side = THREE.DoubleSide;
+        }
+        const phys = mat as THREE.MeshPhysicalMaterial;
+        if (phys.transmission) phys.transmission = 0;
+        const geo = mesh.geometry.clone();
+        geo.applyMatrix4(mesh.matrixWorld);
+        const im = new THREE.InstancedMesh(geo, mat, cap);
+        im.count = 0;
+        im.frustumCulled = false;
+        im.castShadow = false;
+        im.receiveShadow = true;
+        im.name = `${name}_${bucket.length}`;
+        group.add(im);
+        bucket.push(im);
+      });
+      redwoodGlbReady = redwoodGlbParts.length > 0;
+      lastHeroChunk = Number.NaN;
+    });
+  };
+  if (typeof window !== "undefined") {
+    loadHeroGlb("tree_pacific_redwood_aaa.glb", REDWOOD_GLB_CAP, redwoodGlbParts, true, "RedwoodGlb");
+    loadHeroGlb("ph_rock_07_cc0.glb", 6, rockGlbParts, false, "RedwoodRock07");
+  }
 
   const update = (dt: number, carPos: THREE.Vector3): void => {
     elapsed += dt;
@@ -1509,6 +1595,8 @@ export function buildEndlessPacificRedwoods(
     const cIdx = Math.floor(carPos.z / chunkLen);
     syncWindow(cIdx);
     roadsidePolish.follow(carPos, road);
+    syncRedwoodHero(carPos);
+    grassPool.follow(carPos, road);
 
     skyDome.position.set(carPos.x, carPos.y * 0.35, carPos.z);
     creekMesh.position.set(carPos.x, Math.min(carPos.y - 4.8, 3.0), carPos.z);

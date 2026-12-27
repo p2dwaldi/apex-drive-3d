@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { createSoftCircleSpriteTexture } from "../render/softSprite";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { LoadedAssets, fbm, hash2 } from "./assets";
@@ -112,86 +113,61 @@ const SKY_FRAG = [
   "}",
   "void main() {",
   "  vec3 d = normalize(vDir);",
-  "  float elev = clamp(d.y, -0.2, 1.0);",
-  "  vec3 col = mix(vec3(0.032, 0.055, 0.125), vec3(0.012, 0.018, 0.048), smoothstep(-0.05, 0.65, elev));",
-  "  vec3 nebCoord = d * 2.6 + vec3(0.0, -0.15, 0.0);",
+  "  float elev = clamp(d.y, -0.25, 1.0);",
+  "  // Deep crystal-clear space base (rich obsidian-cobalt, zero muddy washout)",
+  "  vec3 col = mix(vec3(0.020, 0.036, 0.088), vec3(0.005, 0.009, 0.024), smoothstep(-0.04, 0.62, elev));",
+  "  // Subtle layered volumetric cosmic nebulae + dark Milky Way dust lanes",
+  "  vec3 nebCoord = d * 2.55 + vec3(0.12, -0.14, 0.08);",
   "  float n1 = fbm3(nebCoord);",
-  "  float n2 = fbm3(nebCoord * 2.1 + vec3(n1 * 1.4, uTime * 0.008, -n1));",
-  "  float band = exp(-pow((d.y - 0.24 - 0.18 * sin(d.x * 2.4 + d.z * 1.8)) * 3.4, 2.0));",
-  "  col += vec3(0.05, 0.34, 0.42) * smoothstep(0.32, 0.78, n2) * band * 0.95;",
-  "  col += vec3(0.36, 0.16, 0.42) * smoothstep(0.45, 0.85, n1) * band * 0.65;",
-  "  col += vec3(0.72, 0.42, 0.20) * smoothstep(0.58, 0.92, n1 * n2 * 1.55) * band * 0.75;",
-  "  float aur = exp(-pow((d.y - 0.38 - 0.07 * sin(d.x * 6.0 + uTime * 0.25)) * 9.0, 2.0));",
-  "  float aurWave = 0.5 + 0.5 * sin(d.x * 14.0 + d.z * 10.0 + n1 * 6.0 + uTime * 0.35);",
-  "  col += vec3(0.08, 0.62, 0.68) * aur * aurWave * 0.22 * smoothstep(0.05, 0.3, d.y);",
-  "  float starMask = 1.0; vec3 starCol = vec3(0.0);",
-  "  for (int layer = 0; layer < 2; layer++) {",
-  "    float scale = layer == 0 ? 180.0 : 320.0;",
-  "    vec3 cell = floor(d * scale); float h = hash31(cell);",
-  "    if (h > 0.991) {",
-  "      vec3 center = normalize((cell + 0.5) / scale);",
+  "  float n2 = fbm3(nebCoord * 2.15 + vec3(n1 * 1.35, uTime * 0.005, -n1 * 0.9));",
+  "  float dustLane = smoothstep(0.36, 0.66, fbm3(nebCoord * 3.8 + vec3(4.2, -1.7, 2.9)));",
+  "  float band = exp(-pow((d.y - 0.25 - 0.17 * sin(d.x * 2.3 + d.z * 1.7)) * 3.2, 2.0));",
+  "  float nebDensity = (1.0 - dustLane * 0.52) * band;",
+  "  col += vec3(0.04, 0.28, 0.44) * smoothstep(0.30, 0.78, n2) * nebDensity * 0.88;",
+  "  col += vec3(0.30, 0.12, 0.40) * smoothstep(0.46, 0.86, n1) * nebDensity * 0.56;",
+  "  col += vec3(0.68, 0.38, 0.18) * smoothstep(0.56, 0.90, n1 * n2 * 1.5) * nebDensity * 0.64;",
+  "  // Subtle cosmic aurora wisp near upper band",
+  "  float aur = exp(-pow((d.y - 0.40 - 0.06 * sin(d.x * 5.5 + uTime * 0.20)) * 9.5, 2.0));",
+  "  float aurWave = 0.5 + 0.5 * sin(d.x * 13.0 + d.z * 9.0 + n1 * 5.5 + uTime * 0.28);",
+  "  col += vec3(0.08, 0.58, 0.72) * aur * aurWave * 0.16 * smoothstep(0.06, 0.32, d.y);",
+  "  // Crystal-clear 3-magnitude pinpoint starfield",
+  "  vec3 starCol = vec3(0.0);",
+  "  for (int layer = 0; layer < 3; layer++) {",
+  "    float scale = layer == 0 ? 155.0 : (layer == 1 ? 265.0 : 410.0);",
+  "    float thresh = layer == 0 ? 0.992 : (layer == 1 ? 0.989 : 0.985);",
+  "    vec3 cell = floor(d * scale); float h = hash31(cell + float(layer) * 19.7);",
+  "    if (h > thresh) {",
+  "      vec3 jitter = vec3(hash31(cell + 1.1), hash31(cell + 2.3), hash31(cell + 3.7)) - 0.5;",
+  "      vec3 center = normalize((cell + 0.5 + jitter * 0.45) / scale);",
   "      float dist = length(d - center) * scale;",
-  "      float b = smoothstep(0.36, 0.0, dist);",
-  "      float tw = 0.78 + 0.22 * sin(uTime * (2.0 + h * 4.0) + h * 90.0);",
-  "      vec3 tint = mix(vec3(0.72, 0.86, 1.0), vec3(1.0, 0.86, 0.66), fract(h * 173.1));",
-  "      starCol += tint * b * b * tw * (layer == 0 ? 1.15 : 0.72);",
+  "      float core = smoothstep(0.24, 0.0, dist);",
+  "      float halo = smoothstep(0.46, 0.0, dist) * 0.22;",
+  "      float tw = 0.82 + 0.18 * sin(uTime * (1.8 + h * 4.5) + h * 110.0);",
+  "      float temp = fract(h * 173.1);",
+  "      vec3 tint = mix(vec3(0.72, 0.88, 1.0), mix(vec3(1.0, 0.98, 0.94), vec3(1.0, 0.80, 0.56), smoothstep(0.45, 1.0, temp)), smoothstep(0.0, 0.55, temp));",
+  "      float mag = layer == 0 ? 1.45 : (layer == 1 ? 0.92 : 0.52);",
+  "      starCol += tint * (core * core + halo) * tw * mag;",
   "    }",
   "  }",
-  "  vec3 sunDir = normalize(vec3(0.62, 0.42, 0.66));",
-  "  vec3 pCenter = normalize(vec3(0.72, 0.29, -0.63)) * 4.0;",
-  "  float pRad = 0.98;",
-  "  vec3 oc = -pCenter; float bS = dot(oc, d); float cS = dot(oc, oc) - pRad * pRad; float disc = bS * bS - cS;",
-  "  float tPlanet = 1e9; bool hitPlanet = false;",
-  "  if (disc > 0.0) { float t0 = -bS - sqrt(disc); if (t0 > 0.0) { tPlanet = t0; hitPlanet = true; } }",
-  "  vec3 ringN = normalize(vec3(-0.26, 0.87, 0.42));",
-  "  float denom = dot(d, ringN); float tRing = 1e9; vec4 ringRGBA = vec4(0.0);",
-  "  if (abs(denom) > 1e-4) {",
-  "    float tr = dot(pCenter, ringN) / denom;",
-  "    if (tr > 0.0) {",
-  "      vec3 hitR = d * tr - pCenter; float rDist = length(hitR);",
-  "      if (rDist > pRad * 1.24 && rDist < pRad * 2.40) {",
-  "        tRing = tr; float rn = (rDist - pRad * 1.24) / (pRad * 1.16);",
-  "        float bands = 0.55 + 0.45 * sin(rn * 48.0) * cos(rn * 17.0);",
-  "        float cassini = 1.0 - 0.88 * exp(-pow((rn - 0.62) * 26.0, 2.0));",
-  "        float edgeFade = smoothstep(0.0, 0.08, rn) * smoothstep(1.0, 0.88, rn);",
-  "        float alpha = clamp((0.34 + 0.54 * bands) * cassini * edgeFade, 0.0, 0.90);",
-  "        vec3 rCol = mix(vec3(0.45, 0.76, 0.86), vec3(0.94, 0.75, 0.52), 0.5 + 0.5 * sin(rn * 12.0 + 0.7));",
-  "        vec3 ocR = d * tr - pCenter; float bR = dot(ocR, sunDir); float cR = dot(ocR, ocR) - pRad * pRad;",
-  "        float inShadow = (bR < 0.0 && (bR * bR - cR) > 0.0) ? 0.14 : 1.0;",
-  "        ringRGBA = vec4(rCol * inShadow * 1.08, alpha);",
-  "      }",
-  "    }",
-  "  }",
-  "  if (tRing < 1e8 && (!hitPlanet || tRing > tPlanet)) { col = mix(col, ringRGBA.rgb, ringRGBA.a); starMask *= (1.0 - ringRGBA.a); }",
-  "  if (hitPlanet) {",
-  "    vec3 nP = normalize(d * tPlanet - pCenter);",
-  "    float lat = dot(nP, ringN);",
-  "    float swirl = fbm3(nP * 4.5 + vec3(0.0, lat * 6.0, 0.0));",
-  "    float bandVal = sin(lat * 20.0 + swirl * 3.8);",
-  "    vec3 gasCol = mix(vec3(0.11, 0.24, 0.38), vec3(0.78, 0.54, 0.34), smoothstep(-0.6, 0.7, bandVal));",
-  "    gasCol = mix(gasCol, vec3(0.18, 0.54, 0.64), smoothstep(0.45, 0.85, swirl) * 0.55);",
-  "    float diff = smoothstep(-0.08, 0.85, max(dot(nP, sunDir), 0.0));",
-  "    float rim = pow(1.0 - max(dot(nP, -d), 0.0), 3.2);",
-  "    col = gasCol * (0.045 + 1.05 * diff) + vec3(0.24, 0.74, 0.94) * rim * (0.25 + 0.85 * diff);",
-  "    starMask = 0.0;",
-  "  }",
-  "  if (tRing < 1e8 && hitPlanet && tRing < tPlanet) { col = mix(col, ringRGBA.rgb, ringRGBA.a); starMask = 0.0; }",
-  "  vec3 mCenter = normalize(vec3(0.22, 0.46, -0.86)) * 7.2; float mRad = 0.34;",
-  "  vec3 ocM = -mCenter; float bM = dot(ocM, d); float cM = dot(ocM, ocM) - mRad * mRad; float discM = bM * bM - cM;",
-  "  if (discM > 0.0) { float tm = -bM - sqrt(discM); if (tm > 0.0) {",
-  "    vec3 nM = normalize(d * tm - mCenter); float crater = fbm3(nM * 9.0);",
-  "    col = mix(vec3(0.48, 0.52, 0.60), vec3(0.88, 0.83, 0.74), crater) * (0.04 + 1.05 * smoothstep(-0.05, 0.8, dot(nM, sunDir)));",
-  "    starMask = 0.0;",
-  "  } }",
-  "  col += starCol * starMask;",
-  "  float horiz = exp(-pow(max(d.y, 0.0) * 7.5, 2.0));",
-  "  col = mix(col, vec3(0.055, 0.11, 0.21), horiz * 0.65);",
-  "  if (d.y < 0.0) col = mix(col, vec3(0.035, 0.055, 0.11), smoothstep(0.0, -0.18, d.y));",
+  "  col += starCol * smoothstep(-0.08, 0.08, d.y);",
+  "  // Felix-Yang warm-gold grazing horizon scatter (restrained, zero whiteout)",
+  "  float horiz = exp(-pow(max(d.y, 0.0) * 8.0, 2.0));",
+  "  col = mix(col, vec3(0.44, 0.30, 0.22), horiz * 0.46);",
+  "  float horizGlow = exp(-pow(max(d.y, 0.0) * 2.8, 2.0));",
+  "  col += vec3(0.16, 0.11, 0.08) * horizGlow * 0.36;",
+  "  if (d.y < 0.0) col = mix(col, vec3(0.06, 0.08, 0.14), smoothstep(0.0, -0.18, d.y));",
   "  gl_FragColor = vec4(col, 1.0);",
   "}",
 ].join("\n");
 
-function buildCosmicSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: number } } } {
+const COSMIC_SUN_DIR = new THREE.Vector3(0.62, 0.42, 0.66).normalize();
+
+function buildCosmicSkyDome(includePlanets = true): {
+  mesh: THREE.Mesh;
+  uniforms: { uTime: { value: number } };
+  planetMesh?: THREE.Mesh;
+  moonMesh?: THREE.Mesh;
+} {
   const uniforms = { uTime: { value: 0 } };
   const mat = new THREE.ShaderMaterial({
     uniforms, side: THREE.BackSide, depthWrite: false, fog: false,
@@ -201,7 +177,244 @@ function buildCosmicSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value: n
   mesh.name = "Cosmic_SkyDome";
   mesh.frustumCulled = false;
   mesh.renderOrder = -10;
-  return { mesh, uniforms };
+
+  if (!includePlanets) return { mesh, uniforms };
+
+  const base = import.meta.env.BASE_URL ?? "/";
+  const texLoader = new THREE.TextureLoader();
+
+  // 1. Real Solar System Scope CC-BY-4.0 Gas Giant Equirectangular Texture
+  const gasTex = texLoader.load(`${base}textures/space/kepler9_gas_giant_1k.jpg`);
+  gasTex.colorSpace = THREE.SRGBColorSpace;
+  gasTex.wrapS = THREE.RepeatWrapping;
+  gasTex.wrapT = THREE.ClampToEdgeWrapping;
+  gasTex.anisotropy = 8;
+
+  const planetGroup = new THREE.Group();
+  planetGroup.name = "Cosmic_HeroPlanetGroup";
+  const heroDir = new THREE.Vector3(0.70, 0.28, -0.65).normalize();
+  planetGroup.position.copy(heroDir).multiplyScalar(920);
+  // Subtle axial tilt for dramatic ring & band perspective
+  planetGroup.rotation.set(0.24, -0.35, -0.30);
+  mesh.add(planetGroup);
+
+  const pRadius = 205;
+  const planetMat = new THREE.ShaderMaterial({
+    fog: false,
+    depthWrite: true,
+    uniforms: {
+      uMap: { value: gasTex },
+      uSunDir: { value: COSMIC_SUN_DIR.clone() },
+    },
+    vertexShader: [
+      "varying vec2 vUv;",
+      "varying vec3 vWorldNormal;",
+      "varying vec3 vViewDir;",
+      "void main() {",
+      "  vUv = uv;",
+      "  vec4 wp = modelMatrix * vec4(position, 1.0);",
+      "  vWorldNormal = normalize(mat3(modelMatrix) * normal);",
+      "  vViewDir = normalize(cameraPosition - wp.xyz);",
+      "  gl_Position = projectionMatrix * viewMatrix * wp;",
+      "}",
+    ].join("\n"),
+    fragmentShader: [
+      "precision highp float;",
+      "uniform sampler2D uMap;",
+      "uniform vec3 uSunDir;",
+      "varying vec2 vUv;",
+      "varying vec3 vWorldNormal;",
+      "varying vec3 vViewDir;",
+      "void main() {",
+      "  vec3 N = normalize(vWorldNormal);",
+      "  vec3 V = normalize(vViewDir);",
+      "  vec3 texCol = texture2D(uMap, vUv).rgb;",
+      "  // Subtle atmospheric band contrast & Kepler-9 warm-gold/azure tint",
+      "  vec3 albedo = mix(texCol, texCol * vec3(1.06, 1.02, 0.96), 0.55);",
+      "  float ndl = dot(N, uSunDir);",
+      "  float diff = smoothstep(-0.14, 0.88, ndl);",
+      "  float ndv = max(dot(N, V), 0.0);",
+      "  float limbDark = pow(ndv, 0.24);",
+      "  // Subtle ring-band shadow across the southern equatorial zone",
+      "  float eqBand = exp(-pow((vUv.y - 0.44) * 26.0, 2.0)) * smoothstep(0.0, 0.5, ndl);",
+      "  float ringShadow = 1.0 - eqBand * 0.26;",
+      "  vec3 nightAmbient = vec3(0.012, 0.022, 0.048) * albedo;",
+      "  vec3 lit = albedo * (1.28 * diff * limbDark * ringShadow) + nightAmbient;",
+      "  // Crisp physical atmospheric limb scatter on sunlit crescent",
+      "  float fres = pow(1.0 - ndv, 3.2);",
+      "  float sunSide = smoothstep(-0.22, 0.72, ndl);",
+      "  vec3 limbCol = mix(vec3(0.28, 0.72, 1.0), vec3(1.0, 0.82, 0.54), pow(sunSide, 1.6));",
+      "  lit += limbCol * fres * (0.14 + 0.92 * sunSide);",
+      "  gl_FragColor = vec4(lit, 1.0);",
+      "}",
+    ].join("\n"),
+  });
+  const planetMesh = new THREE.Mesh(new THREE.SphereGeometry(pRadius, 48, 36), planetMat);
+  planetMesh.name = "Cosmic_HeroGasGiant";
+  planetMesh.frustumCulled = false;
+  planetMesh.renderOrder = -8;
+  planetGroup.add(planetMesh);
+
+  // 2. Physical Fresnel Atmospheric Limb Glow Shell (Additive)
+  const atmoMat = new THREE.ShaderMaterial({
+    fog: false,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+    uniforms: {
+      uSunDir: { value: COSMIC_SUN_DIR.clone() },
+    },
+    vertexShader: [
+      "varying vec3 vWorldNormal;",
+      "varying vec3 vViewDir;",
+      "void main() {",
+      "  vec4 wp = modelMatrix * vec4(position, 1.0);",
+      "  vWorldNormal = normalize(mat3(modelMatrix) * normal);",
+      "  vViewDir = normalize(cameraPosition - wp.xyz);",
+      "  gl_Position = projectionMatrix * viewMatrix * wp;",
+      "}",
+    ].join("\n"),
+    fragmentShader: [
+      "precision highp float;",
+      "uniform vec3 uSunDir;",
+      "varying vec3 vWorldNormal;",
+      "varying vec3 vViewDir;",
+      "void main() {",
+      "  vec3 N = normalize(vWorldNormal);",
+      "  vec3 V = normalize(vViewDir);",
+      "  float fres = pow(1.0 - max(dot(N, V), 0.0), 3.2);",
+      "  float sunSide = smoothstep(-0.26, 0.75, dot(N, uSunDir));",
+      "  vec3 glowCol = mix(vec3(0.20, 0.68, 1.0), vec3(1.0, 0.84, 0.56), pow(sunSide, 1.8));",
+      "  float alpha = fres * (0.08 + 0.88 * sunSide);",
+      "  gl_FragColor = vec4(glowCol * alpha * 0.92, alpha);",
+      "}",
+    ].join("\n"),
+  });
+  const atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(pRadius * 1.055, 48, 36), atmoMat);
+  atmoMesh.name = "Cosmic_HeroPlanetAtmosphere";
+  atmoMesh.frustumCulled = false;
+  atmoMesh.renderOrder = -7;
+  planetGroup.add(atmoMesh);
+
+  // 3. Semi-Transparent Planetary Rings with Analytical Ray-Sphere Planet Shadow!
+  const ringInner = pRadius * 1.28;
+  const ringOuter = pRadius * 2.48;
+  const ringGeo = new THREE.RingGeometry(ringInner, ringOuter, 108, 1);
+  ringGeo.rotateX(Math.PI / 2);
+  const ringMat = new THREE.ShaderMaterial({
+    fog: false,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uSunDir: { value: COSMIC_SUN_DIR.clone() },
+      uInner: { value: ringInner },
+      uOuter: { value: ringOuter },
+      uPlanetRadius: { value: pRadius },
+    },
+    vertexShader: [
+      "varying vec3 vLocalPos;",
+      "varying vec3 vWorldOffset;",
+      "void main() {",
+      "  vLocalPos = position;",
+      "  vec4 wp = modelMatrix * vec4(position, 1.0);",
+      "  vec4 wc = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);",
+      "  vWorldOffset = wp.xyz - wc.xyz;",
+      "  gl_Position = projectionMatrix * viewMatrix * wp;",
+      "}",
+    ].join("\n"),
+    fragmentShader: [
+      "precision highp float;",
+      "uniform vec3 uSunDir;",
+      "uniform float uInner;",
+      "uniform float uOuter;",
+      "uniform float uPlanetRadius;",
+      "varying vec3 vLocalPos;",
+      "varying vec3 vWorldOffset;",
+      "void main() {",
+      "  float r = length(vLocalPos.xz);",
+      "  float rn = clamp((r - uInner) / (uOuter - uInner), 0.0, 1.0);",
+      "  // Multi-frequency icy dust bands + Cassini & Encke divisions",
+      "  float b1 = 0.55 + 0.45 * sin(rn * 54.0);",
+      "  float b2 = 0.62 + 0.38 * cos(rn * 138.0 + 0.9);",
+      "  float b3 = 0.72 + 0.28 * sin(rn * 290.0 - 0.4);",
+      "  float cassini = 1.0 - 0.94 * exp(-pow((rn - 0.60) * 30.0, 2.0));",
+      "  float encke = 1.0 - 0.72 * exp(-pow((rn - 0.84) * 58.0, 2.0));",
+      "  float innerC = smoothstep(0.0, 0.14, rn) * (0.35 + 0.65 * smoothstep(0.14, 0.26, rn));",
+      "  float outerFade = smoothstep(1.0, 0.90, rn);",
+      "  float alpha = clamp((0.22 + 0.66 * b1 * b2 * b3) * cassini * encke * innerC * outerFade, 0.0, 0.86);",
+      "  // Photoreal champagne-ivory / dusty-gold / icy-cyan ring particles",
+      "  vec3 colA = vec3(0.86, 0.78, 0.64);",
+      "  vec3 colB = vec3(0.56, 0.74, 0.86);",
+      "  vec3 colC = vec3(0.95, 0.86, 0.72);",
+      "  vec3 rCol = mix(colA, colB, 0.45 + 0.45 * sin(rn * 16.0 + 0.6));",
+      "  rCol = mix(rCol, colC, smoothstep(0.28, 0.55, rn) * 0.5);",
+      "  // Analytical ray-sphere shadow cast by the planet onto the back arc of the rings",
+      "  float proj = dot(vWorldOffset, uSunDir);",
+      "  float perpSq = dot(vWorldOffset, vWorldOffset) - proj * proj;",
+      "  float perpDist = sqrt(max(perpSq, 0.0));",
+      "  float penumbra = smoothstep(uPlanetRadius * 0.96, uPlanetRadius * 1.05, perpDist);",
+      "  float shadow = proj < 0.0 ? mix(0.08, 1.0, penumbra) : 1.0;",
+      "  gl_FragColor = vec4(rCol * shadow * 1.15, alpha);",
+      "}",
+    ].join("\n"),
+  });
+  const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+  ringMesh.name = "Cosmic_HeroPlanetRings";
+  ringMesh.frustumCulled = false;
+  ringMesh.renderOrder = -6;
+  planetGroup.add(ringMesh);
+
+  // 4. Real Solar System Scope CC-BY-4.0 Secondary Rocky Moon
+  const moonTex = texLoader.load(`${base}textures/space/kepler9_rocky_moon_1k.jpg`);
+  moonTex.colorSpace = THREE.SRGBColorSpace;
+  moonTex.anisotropy = 8;
+  const moonMat = new THREE.ShaderMaterial({
+    fog: false,
+    uniforms: {
+      uMap: { value: moonTex },
+      uSunDir: { value: COSMIC_SUN_DIR.clone() },
+    },
+    vertexShader: [
+      "varying vec2 vUv;",
+      "varying vec3 vWorldNormal;",
+      "varying vec3 vViewDir;",
+      "void main() {",
+      "  vUv = uv;",
+      "  vec4 wp = modelMatrix * vec4(position, 1.0);",
+      "  vWorldNormal = normalize(mat3(modelMatrix) * normal);",
+      "  vViewDir = normalize(cameraPosition - wp.xyz);",
+      "  gl_Position = projectionMatrix * viewMatrix * wp;",
+      "}",
+    ].join("\n"),
+    fragmentShader: [
+      "precision highp float;",
+      "uniform sampler2D uMap;",
+      "uniform vec3 uSunDir;",
+      "varying vec2 vUv;",
+      "varying vec3 vWorldNormal;",
+      "varying vec3 vViewDir;",
+      "void main() {",
+      "  vec3 N = normalize(vWorldNormal);",
+      "  vec3 V = normalize(vViewDir);",
+      "  vec3 albedo = texture2D(uMap, vUv).rgb;",
+      "  float ndl = dot(N, uSunDir);",
+      "  float diff = smoothstep(-0.08, 0.85, ndl);",
+      "  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.4) * smoothstep(-0.2, 0.6, ndl);",
+      "  vec3 col = albedo * (0.03 + 1.18 * diff) + vec3(0.45, 0.72, 0.96) * rim * 0.25;",
+      "  gl_FragColor = vec4(col, 1.0);",
+      "}",
+    ].join("\n"),
+  });
+  const moonMesh = new THREE.Mesh(new THREE.SphereGeometry(54, 32, 24), moonMat);
+  moonMesh.name = "Cosmic_RockyMoon";
+  moonMesh.position.copy(new THREE.Vector3(0.22, 0.44, -0.87).normalize().multiplyScalar(1020));
+  moonMesh.frustumCulled = false;
+  moonMesh.renderOrder = -8;
+  mesh.add(moonMesh);
+
+  return { mesh, uniforms, planetMesh, moonMesh };
 }
 
 function makeBasaltClusterGeometry(): THREE.BufferGeometry {
@@ -287,11 +500,23 @@ function makeStardustTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-export interface CosmicWorldRefs extends WorldRefs { skyDome: THREE.Mesh; }
+export interface CosmicWorldRefs extends WorldRefs {
+  skyDome: THREE.Mesh;
+  applyBiomeEnvironment?: (renderer: THREE.WebGLRenderer, scene: THREE.Scene) => Promise<THREE.Texture | null>;
+}
 
 export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
   const group = new THREE.Group();
   group.name = "CosmicWorld_Kepler9";
+  // Kuehles Schieferblau-Fill, damit Vordergrund, Fahrbahn und Monolith-Tore lesbar bleiben (Ziel meanLum ~50-60).
+  const keplerHemi = new THREE.HemisphereLight(0x8ab4e8, 0x3a485e, 1.25);
+  keplerHemi.name = "Cosmic_SlateFillHemi";
+  group.add(keplerHemi);
+  const keplerFill = new THREE.DirectionalLight(0xb7cbe6, 1.15);
+  keplerFill.name = "Cosmic_SlateFillDir";
+  keplerFill.position.set(-40, 70, 30);
+  keplerFill.castShadow = false;
+  group.add(keplerFill);
   const stats: Record<string, number> = {};
 
   const { samples: road, length: roadLength } = buildCosmicRoad();
@@ -314,7 +539,7 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
     return d <= ROAD_HALF_W + 0.5 ? "asphalt" : "grass";
   };
 
-  const { mesh: skyDome, uniforms: skyUniforms } = buildCosmicSkyDome();
+  const { mesh: skyDome, uniforms: skyUniforms, planetMesh, moonMesh } = buildCosmicSkyDome(true);
   group.add(skyDome);
 
   const tSeg = 72;
@@ -322,7 +547,7 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
   tGeo.rotateX(-Math.PI / 2);
   const tPos = tGeo.getAttribute("position");
   const tCol = new Float32Array(tPos.count * 3);
-  const cDark = new THREE.Color(0x101420), cMid = new THREE.Color(0x1a2236), cMineral = new THREE.Color(0x173242), cTmp = new THREE.Color();
+  const cDark = new THREE.Color(0x3c4a60), cMid = new THREE.Color(0x52627c), cMineral = new THREE.Color(0x3e5a70), cTmp = new THREE.Color();
   for (let i = 0; i < tPos.count; i++) {
     const x = tPos.getX(i), z = tPos.getZ(i);
     const { d, idx } = ridx.nearest(x, z);
@@ -337,7 +562,7 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
   tGeo.setAttribute("color", new THREE.BufferAttribute(tCol, 3));
   tGeo.computeVertexNormals();
   const regolithMat = new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.78, metalness: 0.18,
+    vertexColors: true, roughness: 0.84, metalness: 0.04,
     normalMap: assets.asphalt.normalMap ?? null, normalScale: new THREE.Vector2(0.55, 0.55), envMapIntensity: 0.85,
   });
   if (assets.asphalt.normalMap) {
@@ -394,8 +619,8 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
   roadGeo.setIndex(rIdx);
   roadGeo.computeVertexNormals();
   const roadMat = new THREE.MeshStandardMaterial({
-    color: 0x121724, roughness: 0.34, metalness: 0.28,
-    normalMap: assets.asphalt.normalMap ?? null, normalScale: new THREE.Vector2(0.42, 0.42), envMapIntensity: 1.55,
+    color: 0x3e4c64, roughness: 0.28, metalness: 0.32,
+    normalMap: assets.asphalt.normalMap ?? null, normalScale: new THREE.Vector2(0.30, 0.30), envMapIntensity: 1.55,
   });
   roadMat.onBeforeCompile = (shader) => {
     shader.uniforms.uWetness = wetUniforms.uWetness;
@@ -404,7 +629,7 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nuniform float uWetness;\nvarying vec3 vWorldPos;\nfloat cHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\nfloat cNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(cHash(i),cHash(i+vec2(1,0)),f.x),mix(cHash(i+vec2(0,1)),cHash(i+vec2(1,1)),f.x),f.y);}")
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nfloat vn = cNoise(vWorldPos.xz * 0.085) * 0.65 + cNoise(vWorldPos.xz * 0.26) * 0.35;\nroughnessFactor = mix(0.44, 0.08, smoothstep(0.38, 0.72, vn) * uWetness);");
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nfloat vn = cNoise(vWorldPos.xz * 0.085) * 0.65 + cNoise(vWorldPos.xz * 0.26) * 0.35;\nroughnessFactor = mix(0.24, 0.14, smoothstep(0.34, 0.74, vn) * clamp(uWetness, 0.45, 1.0));");
   };
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true; roadMesh.name = "Cosmic_ObsidianRoad"; group.add(roadMesh);
@@ -415,13 +640,30 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
     g.setIndex(iArr); g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat); m.name = name; group.add(m); return m;
   };
-  const curbMesh = mkMesh(curbPos, curbIdx, new THREE.MeshStandardMaterial({ color: 0x1c2232, roughness: 0.58, metalness: 0.32 }), "Cosmic_Curbs");
+  const curbMesh = mkMesh(curbPos, curbIdx, new THREE.MeshStandardMaterial({ color: 0x232a3a, roughness: 0.24, metalness: 0.88 }), "Cosmic_Curbs");
   curbMesh.receiveShadow = true;
   mkMesh(edgePos, edgeIdx, new THREE.MeshStandardMaterial({ color: 0x22d8f0, emissive: 0x1fd8f2, emissiveIntensity: 0.55, roughness: 0.22, metalness: 0.1 }), "Cosmic_EdgeStrips");
   mkMesh(centerPos, centerIdx, new THREE.MeshStandardMaterial({ color: 0xe6a040, emissive: 0xd88e2e, emissiveIntensity: 0.48, roughness: 0.26, metalness: 0.2 }), "Cosmic_CenterStrips");
 
   const basaltGeo = makeBasaltClusterGeometry();
-  const basaltMat = new THREE.MeshStandardMaterial({ color: 0x131824, roughness: 0.80, metalness: 0.16, flatShading: true, normalMap: assets.asphalt.normalMap, normalScale: new THREE.Vector2(0.7, 0.7), envMapIntensity: 0.65 });
+  const cosmicTexBase = import.meta.env.BASE_URL ?? "/";
+  const cosmicTexLoader = new THREE.TextureLoader();
+  const loadCosmicPbr = (file: string, srgb: boolean): THREE.Texture => {
+    const t = cosmicTexLoader.load(cosmicTexBase + "textures/" + file);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1.6, 1.6);
+    t.anisotropy = 4;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const basaltDiff = typeof window !== "undefined" ? loadCosmicPbr("cosmic_basalt_diff.jpg", true) : null;
+  const basaltNor = typeof window !== "undefined" ? loadCosmicPbr("cosmic_basalt_nor.jpg", false) : null;
+  const basaltArm = typeof window !== "undefined" ? loadCosmicPbr("cosmic_basalt_arm.jpg", false) : null;
+  const ensureUv2 = (g: THREE.BufferGeometry) => {
+    const uv = g.getAttribute("uv");
+    if (uv && !g.getAttribute("uv2")) g.setAttribute("uv2", new THREE.BufferAttribute(new Float32Array(uv.array as ArrayLike<number>), 2));
+  };
+  const basaltMat = new THREE.MeshStandardMaterial({ color: 0x8d9bb0, roughness: 0.82, metalness: 0.04, flatShading: false, map: basaltDiff, normalMap: basaltNor ?? assets.asphalt.normalMap, normalScale: new THREE.Vector2(0.9, 0.9), roughnessMap: basaltArm, aoMap: basaltArm, envMapIntensity: 1.15, emissive: 0x1a2838, emissiveIntensity: 0.12 });
   const basaltList: THREE.Matrix4[] = [], tealList: THREE.Matrix4[] = [], amberList: THREE.Matrix4[] = [];
   const mtx = new THREE.Matrix4(), pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3(), eul = new THREE.Euler();
 
@@ -453,19 +695,26 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
     }
   }
 
+  ensureUv2(basaltGeo);
   const basaltMesh = new THREE.InstancedMesh(basaltGeo, basaltMat, basaltList.length);
   basaltList.forEach((m, i) => basaltMesh.setMatrixAt(i, m));
   basaltMesh.castShadow = false; basaltMesh.receiveShadow = true; basaltMesh.name = "Cosmic_BasaltMonoliths"; group.add(basaltMesh);
 
+  // Fruehere flache hellblaue Cyan-Kristallkloetzchen: ersetzt durch texturierte Basalt-/Mineralfelsen.
   const crystalGeo = makeCrystalClusterGeometry();
-  const tealMesh = new THREE.InstancedMesh(crystalGeo, new THREE.MeshStandardMaterial({ color: 0x1fc8db, emissive: 0x149cb0, emissiveIntensity: 0.295, roughness: 0.16, metalness: 0.25, flatShading: true }), tealList.length);
-  tealList.forEach((m, i) => tealMesh.setMatrixAt(i, m)); tealMesh.name = "Cosmic_TealCrystals"; group.add(tealMesh);
+  const mineralGeo = makeBasaltClusterGeometry();
+  ensureUv2(mineralGeo);
+  const mineralMat = new THREE.MeshStandardMaterial({ color: 0x7f93ad, roughness: 0.82, metalness: 0.05, flatShading: false, map: basaltDiff, normalMap: basaltNor ?? assets.asphalt.normalMap, normalScale: new THREE.Vector2(1.05, 1.05), roughnessMap: basaltArm, aoMap: basaltArm, envMapIntensity: 1.1, emissive: 0x1c2c40, emissiveIntensity: 0.10 });
+  const tealMesh = new THREE.InstancedMesh(mineralGeo, mineralMat, tealList.length);
+  tealList.forEach((m, i) => tealMesh.setMatrixAt(i, m)); tealMesh.name = "Cosmic_MineralBasaltRocks"; tealMesh.receiveShadow = true; group.add(tealMesh);
 
-  const amberMesh = new THREE.InstancedMesh(crystalGeo, new THREE.MeshStandardMaterial({ color: 0xe89b42, emissive: 0xc2741c, emissiveIntensity: 0.279, roughness: 0.18, metalness: 0.32, flatShading: true }), amberList.length);
-  amberList.forEach((m, i) => amberMesh.setMatrixAt(i, m)); amberMesh.name = "Cosmic_AmberCrystals"; group.add(amberMesh);
+  const amberGeo = makeBasaltClusterGeometry();
+  ensureUv2(amberGeo);
+  const amberMesh = new THREE.InstancedMesh(amberGeo, mineralMat, amberList.length);
+  amberList.forEach((m, i) => amberMesh.setMatrixAt(i, m)); amberMesh.name = "Cosmic_AmberMineralRocks"; amberMesh.receiveShadow = true; group.add(amberMesh);
 
   const islandGeo = makeFloatingIslandGeometry();
-  const islandMat = new THREE.MeshStandardMaterial({ color: 0x22293a, emissive: 0x092430, emissiveIntensity: 0.25, roughness: 0.62, metalness: 0.26, flatShading: true });
+  const islandMat = new THREE.MeshStandardMaterial({ color: 0x20283a, emissive: 0x092430, emissiveIntensity: 0.22, roughness: 0.58, metalness: 0.24, flatShading: false, normalMap: assets.asphalt.normalMap, normalScale: new THREE.Vector2(0.55, 0.55) });
   const islandCount = 34;
   const islandMesh = new THREE.InstancedMesh(islandGeo, islandMat, islandCount);
   islandMesh.name = "Cosmic_FloatingIslands";
@@ -482,7 +731,7 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
   group.add(islandMesh);
 
   const archGeo = makeCanyonArchGeometry();
-  const archMat = new THREE.MeshStandardMaterial({ color: 0x202738, emissive: 0x165e70, emissiveIntensity: 0.35, roughness: 0.34, metalness: 0.72 });
+  const archMat = new THREE.MeshStandardMaterial({ color: 0x242b3c, emissive: 0x165e70, emissiveIntensity: 0.30, roughness: 0.80, metalness: 0.06 });
   const archCount = 10;
   const archMesh = new THREE.InstancedMesh(archGeo, archMat, archCount);
   archMesh.name = "Cosmic_CanyonArches";
@@ -524,6 +773,8 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
     elapsed += dt;
     skyUniforms.uTime.value = elapsed;
     skyDome.position.copy(carPos);
+    if (planetMesh) planetMesh.rotation.y = elapsed * 0.008;
+    if (moonMesh) moonMesh.rotation.y = elapsed * 0.005;
     for (let i = 0; i < islandCount; i++) {
       const b = islandBase[i];
       islandMesh.setMatrixAt(i, mtx.compose(pos.set(b.x, b.y + Math.sin(elapsed * 0.75 + b.phase) * b.amp, b.z), quat.setFromEuler(eul.set(0, b.rotY + elapsed * 0.04, 0)), scl.set(b.sx, b.sy, b.sz)));
@@ -543,8 +794,134 @@ export function buildCosmicWorld(assets: LoadedAssets): CosmicWorldRefs {
   stats.floatingIslands = islandCount;
   stats.arches = archCount;
 
+  // Felix-Yang Hero-Landmarken: 4 x cosmic_kepler9_monolith_gate_aaa.glb (Blender Cycles-AO, 0 Transmission), quer ueber der Fahrbahn, min_y auf Strassenhoehe
+  {
+    const heroBase = import.meta.env.BASE_URL ?? "/";
+    const heroLoader = new GLTFLoader();
+    const heroMarks = [0.06, 0.31, 0.56, 0.81];
+    heroLoader.load(`${heroBase}models/cosmic_kepler9_monolith_gate_aaa.glb`, (gltf) => {
+      gltf.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.castShadow = false;
+        m.receiveShadow = true;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          phys.envMapIntensity = 1.8;
+          const gateName = (phys.name || "");
+          if (/basalt/i.test(gateName)) {
+            phys.color.setHex(0x8e9bb3);
+            phys.emissive = new THREE.Color(0x16243a);
+            phys.emissiveIntensity = 0.45;
+          }
+        }
+      });
+      for (const frac of heroMarks) {
+        const p = road[Math.floor(frac * nRoad) % nRoad];
+        const clone = gltf.scene.clone(true);
+        clone.name = "Cosmic_Kepler9MonolithGate";
+        clone.position.set(p.x, p.y, p.z);
+        clone.rotation.y = Math.atan2(p.tx, p.tz);
+        group.add(clone);
+      }
+    });
+  }
+
+  // Poly Haven CC0 Felsen ph_rock_07 / ph_rock_09, blaeulich-schiefrig getoent, im Boden verankert.
+  if (typeof window !== "undefined") {
+    const rockLoader = new GLTFLoader();
+    const rockBase = import.meta.env.BASE_URL ?? "/";
+    const placeRocks = (file: string, name: string, count: number, seed: number) => {
+      rockLoader.load(rockBase + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const src = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = src.clone();
+          mat.color = new THREE.Color(0x8ea4c0);
+          mat.roughness = 0.82;
+          mat.metalness = 0.04;
+          mat.flatShading = false;
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          ensureUv2(geo);
+          parts.push({ geo, mat });
+        });
+        if (!parts.length) return;
+        const box = new THREE.Box3();
+        for (const part of parts) { part.geo.computeBoundingBox(); if (part.geo.boundingBox) box.union(part.geo.boundingBox); }
+        const minY = box.min.y;
+        const spots: THREE.Matrix4[] = [];
+        const rm = new THREE.Matrix4(), rp = new THREE.Vector3(), rq = new THREE.Quaternion(), rs = new THREE.Vector3(), re = new THREE.Euler();
+        for (let i = 0; i < 260 && spots.length < count; i++) {
+          const idx = Math.floor(hash2(i, seed, 19) * nRoad);
+          const p = road[idx];
+          const side = i % 2 === 0 ? 1 : -1;
+          const dist = ROAD_HALF_W + 7.5 + hash2(i, seed + 3, 23) * 16;
+          const x = p.x + p.nx * side * dist, z = p.z + p.nz * side * dist;
+          if (ridx.nearest(x, z).d < ROAD_HALF_W + 6.2) continue;
+          const sc = 1.6 + hash2(i, seed + 5, 29) * 1.8;
+          rp.set(x, heightAt(x, z) - minY * sc - 0.18 * sc, z);
+          rq.setFromEuler(re.set(0, hash2(i, seed + 7, 31) * Math.PI * 2, 0));
+          rs.set(sc * (0.9 + hash2(i, seed + 9, 37) * 0.4), sc * (0.7 + hash2(i, seed + 11, 41) * 0.35), sc);
+          spots.push(rm.compose(rp, rq, rs).clone());
+        }
+        for (const part of parts) {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, Math.max(1, spots.length));
+          spots.forEach((m, i) => im.setMatrixAt(i, m));
+          im.count = spots.length;
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = name;
+          group.add(im);
+        }
+        stats[name] = spots.length;
+      });
+    };
+    placeRocks("ph_rock_07_cc0.glb", "Cosmic_Rock07", 4, 41);
+    placeRocks("ph_rock_09_cc0.glb", "Cosmic_Rock09", 4, 73);
+  }
+
+  const applyBiomeEnvironment = async (renderer: THREE.WebGLRenderer, scene: THREE.Scene): Promise<THREE.Texture | null> => {
+    try {
+      const envScene = new THREE.Scene();
+      const envSky = buildCosmicSkyDome(false);
+      envScene.add(envSky.mesh);
+      // Add luminous planet + ring + nebula proxy emitters so PMREM vividly reflects cosmos on NSX Clearcoat & Space road!
+      const pGlowGeo = new THREE.SphereGeometry(220, 24, 16);
+      const pGlowMat = new THREE.MeshBasicMaterial({ color: 0xe6c08a });
+      const pGlow = new THREE.Mesh(pGlowGeo, pGlowMat);
+      pGlow.position.copy(new THREE.Vector3(0.70, 0.28, -0.65).normalize().multiplyScalar(900));
+      envScene.add(pGlow);
+      const rGlowGeo = new THREE.RingGeometry(270, 520, 48);
+      rGlowGeo.rotateX(Math.PI / 2);
+      const rGlowMat = new THREE.MeshBasicMaterial({ color: 0x8cd4ea, side: THREE.DoubleSide, transparent: true, opacity: 0.72 });
+      const rGlow = new THREE.Mesh(rGlowGeo, rGlowMat);
+      rGlow.position.copy(pGlow.position);
+      rGlow.rotation.set(0.24, -0.35, -0.30);
+      envScene.add(rGlow);
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const rt = pmrem.fromScene(envScene, 0.018);
+      envSky.mesh.geometry.dispose();
+      (envSky.mesh.material as THREE.Material).dispose();
+      pGlowGeo.dispose(); pGlowMat.dispose();
+      rGlowGeo.dispose(); rGlowMat.dispose();
+      pmrem.dispose();
+      scene.environment = rt.texture;
+      return rt.texture;
+    } catch {
+      return null;
+    }
+  };
+
   return {
-    group, skyDome, road, roadLength, heightAt, roadDistance, surfaceAt,
+    group, skyDome, road, roadLength, heightAt, roadDistance, surfaceAt, applyBiomeEnvironment,
     spawn: { landstrasse: sp1.pos, doerfli: sp2.pos, aussicht: sp3.pos, heading: { landstrasse: sp1.h, doerfli: sp2.h, aussicht: sp3.h } },
     villageCenter: sp2.pos.clone(), lampPositions: [], wetUniforms, windowGlowMaterials: [],
     lampHeadMaterial: dummyLampMat, lampGlows: dummyLampGlows, grassUniforms, update, stats,

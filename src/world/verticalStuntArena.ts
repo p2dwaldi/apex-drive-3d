@@ -1,3 +1,4 @@
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
@@ -1155,7 +1156,7 @@ export function buildVerticalStuntArena(
     color: 0x3b4452,
     aoMap: tex.concreteAO,
     aoMapIntensity: 0.8,
-    roughness: 0.28,
+    roughness: 0.24,
     metalness: 0.82,
     emissiveIntensity: 0,
   });
@@ -1168,10 +1169,10 @@ export function buildVerticalStuntArena(
     roughnessMap: tex.orangeRough,
     aoMap: tex.orangeAO,
     aoMapIntensity: 0.85,
-    roughness: 0.18,
-    metalness: 0.08,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.12,
+    roughness: 0.82,
+    metalness: 0.04,
+    clearcoat: 0.08,
+    clearcoatRoughness: 0.45,
     emissiveIntensity: 0,
   });
 
@@ -1960,6 +1961,68 @@ export function buildVerticalStuntArena(
       aussicht: 0,
     },
   };
+
+
+  // ADAS-233 Felix-Push: vorgefertigte Poly-Haven-CC0- / NVIDIA-SimReady-Props (CC-BY-4.0) + volumetrische 3D-Fichten, instanziiert.
+  if (typeof window !== "undefined") {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    type PropSpot = { x: number; y: number; z: number; rot: number; s: number };
+    const placeFelixProp = (file: string, spots: PropSpot[], name: string, targetHeight: number, foliage = false) => {
+      if (!spots.length) return;
+      propLoader.load(propBase + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          if (phys.isMeshStandardMaterial && !foliage) phys.roughness = Math.max(phys.roughness, 0.62);
+          if (foliage || mat.transparent || mat.alphaTest > 0) {
+            mat.alphaTest = 0.45;
+            mat.depthWrite = true;
+            mat.transparent = false;
+            mat.side = THREE.DoubleSide;
+          }
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          geo.translate(0, -box.min.y, 0);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, sp.y - (foliage ? 0.15 : 0.03), sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = name + "_" + pi;
+          group.add(im);
+        });
+      });
+    };
+
+    const arenaSpot = (x: number, z: number, rot = 0, s = 1): PropSpot => ({ x, y: heightAt(x, z), z, rot, s });
+    const cones = [arenaSpot(-6.5, -30), arenaSpot(-6.5, -33), arenaSpot(-6.5, -36), arenaSpot(6.5, -30), arenaSpot(6.5, -33), arenaSpot(6.5, -36)];
+    const barrels = [arenaSpot(-8.2, -28, 0.3), arenaSpot(8.2, -28, 1.0), arenaSpot(-8.2, -38.5, 0.6), arenaSpot(8.2, -38.5, 1.4)];
+    placeFelixProp("simready_cone.glb", cones, "VertCone", 0.72);
+    placeFelixProp("simready_barrel.glb", barrels, "VertBarrel", 0.95);
+    const felixFill = new THREE.HemisphereLight(0xb8c8e0, 0x4a5870, 0.26);
+    felixFill.name = "VertFelixCoolFill";
+    group.add(felixFill);
+
+  }
 
   return {
     group,

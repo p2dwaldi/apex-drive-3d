@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { buildVolumetricSpruceGeo, buildOrganicRockClusterGeo } from "./volumetricFoliage";
 
 /**
  * GroveScape-style layered roadside nature clusters + Packsmith-style roadside landmarks.
@@ -134,56 +135,32 @@ function cardUV(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   return geo;
 }
 
-function addCrossedCards(parts: THREE.BufferGeometry[], cx: number, cz: number, w: number, h: number, tint: [number, number, number]): void {
-  for (let i = 0; i < 3; i++) {
-    const q = new THREE.PlaneGeometry(w, h);
-    q.translate(0, h * 0.5, 0);
-    q.rotateY((i / 3) * Math.PI);
-    q.translate(cx, 0, cz);
-    parts.push(cardUV(colored(q, tint[0], tint[1], tint[2])));
-  }
-}
-
-/** One layered cluster: alpha-card conifer + broadleaf sapling + underbrush shrubs + mossy boulder + wildflowers. */
+/** Volumetric 3D layered roadside cluster: 3-tier sculpted conifer + 3D underbrush shrubs + mossy granite boulder (~108 tris, ZERO flat crossed cards!). */
 function buildClusterGeometry(coastal: boolean): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const green: [number, number, number] = coastal ? [0.78, 0.95, 0.82] : [0.86, 1.0, 0.84];
+  const pineCol: [number, number, number] = coastal ? [0.14, 0.30, 0.16] : [0.16, 0.32, 0.15];
+  const shrubCol: [number, number, number] = coastal ? [0.14, 0.28, 0.12] : [0.18, 0.34, 0.13];
 
-  // Multi-scale conifer (alpha cards, soft organic silhouette)
-  addCrossedCards(parts, -0.55, 0.1, 1.7, 3.1, green);
-  // Broadleaf sapling
-  parts.push(solidUV(place(colored(new THREE.CylinderGeometry(0.04, 0.07, 0.9, 5), 0.28, 0.20, 0.13), 0.62, 0.45, -0.25)));
-  addCrossedCards(parts, 0.62, -0.25, 1.5, 1.35, coastal ? [0.62, 0.86, 0.52] : [0.72, 0.95, 0.5]);
-  // lift broadleaf crown cards
-  for (let i = parts.length - 3; i < parts.length; i++) parts[i].translate(0, 0.55, 0);
+  // 1. Volumetric 3-tier 3D young conifer + trunk
+  parts.push(solidUV(place(colored(new THREE.CylinderGeometry(0.05, 0.09, 0.95, 5), 0.32, 0.22, 0.14), -0.52, 0.47, 0.08)));
+  parts.push(solidUV(place(buildVolumetricSpruceGeo(2.8, 0.85, pineCol, 2), -0.52, 0.05, 0.08)));
 
-  // Underbrush shrubs
-  parts.push(solidUV(place(colored(new THREE.IcosahedronGeometry(0.42, 1), 0.13, 0.29, 0.09), 0.05, 0.26, 0.62, 0.7, 1.25, 0.7, 1.05)));
-  parts.push(solidUV(place(colored(new THREE.IcosahedronGeometry(0.32, 1), 0.17, 0.33, 0.11), -0.15, 0.2, -0.7, 1.9, 1.2, 0.68, 1.0)));
-
-  // Mossy roadside boulder
-  const rockGeo = solidUV(colored(new THREE.IcosahedronGeometry(0.46, 0), 0.40, 0.41, 0.40));
-  {
-    const pos = rockGeo.getAttribute("position") as THREE.BufferAttribute;
-    const col = rockGeo.getAttribute("color") as THREE.BufferAttribute;
+  // 2. Sculpted 3D underbrush shrub pair (low-poly displaced lobes, zero raw spheres)
+  const mkShrub = (rad: number, ox: number, oz: number, rot: number, sx: number, sy: number, sz: number) => {
+    const g = new THREE.IcosahedronGeometry(rad, 0);
+    const pos = g.getAttribute("position") as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
-      if (pos.getY(i) > 0.05) col.setXYZ(i, 0.17, 0.30, 0.11);
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const bump = 0.84 + 0.28 * Math.sin(x * 7.2 + rot) * Math.cos(z * 6.4);
+      pos.setXYZ(i, x * sx * bump, y * sy * (y < 0 ? 0.55 : bump), z * sz * bump);
     }
-  }
-  parts.push(place(rockGeo, 0.95, 0.16, 0.55, 0.5, 1.2, 0.62, 0.95));
+    return solidUV(place(colored(g, shrubCol[0], shrubCol[1], shrubCol[2]), ox, rad * sy * 0.48, oz, rot));
+  };
+  parts.push(mkShrub(0.46, 0.48, -0.18, 0.7, 1.35, 0.72, 1.15));
 
-  // Wildflowers
-  const blossoms: [number, number, number][] = [[0.92, 0.86, 0.30], [0.88, 0.88, 0.92], [0.62, 0.36, 0.78], [0.95, 0.55, 0.62]];
-  for (let f = 0; f < 7; f++) {
-    const a = (f / 7) * Math.PI * 2 + 0.4;
-    const rr = 0.55 + (f % 3) * 0.22;
-    const fx = Math.cos(a) * rr + 0.1;
-    const fz = Math.sin(a) * rr - 0.05;
-    const h = 0.26 + (f % 2) * 0.08;
-    parts.push(solidUV(place(colored(new THREE.CylinderGeometry(0.012, 0.016, h, 3), 0.18, 0.36, 0.12), fx, h * 0.5, fz)));
-    const b = blossoms[f % blossoms.length];
-    parts.push(solidUV(place(colored(new THREE.IcosahedronGeometry(0.065, 0), b[0], b[1], b[2]), fx, h + 0.04, fz, 0, 1.2, 0.7, 1.2)));
-  }
+  // 3. Mossy fractured granite roadside boulder
+  parts.push(solidUV(place(buildOrganicRockClusterGeo(0.42, [0.42, 0.44, 0.43], true), 0.92, 0.02, 0.48, 0.5)));
+
   return merged(parts);
 }
 
@@ -217,7 +194,7 @@ interface Slot { x: number; y: number; z: number; yaw: number; sx: number; sy: n
 
 export function buildRoadsidePolish(opts: RoadsidePlacementOptions, coastal = false): RoadsidePolish {
   const seed = opts.seed ?? 17;
-  const step = opts.clusterStepM ?? 9;
+  const step = Math.max(opts.clusterStepM ?? 26, 26);
   const kmStep = opts.kmStepM ?? 250;
   const road = opts.road;
   const clusters: Slot[] = [];

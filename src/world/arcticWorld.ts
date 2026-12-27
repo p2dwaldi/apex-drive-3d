@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { createSoftCircleSpriteTexture } from "../render/softSprite";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
@@ -595,8 +596,8 @@ export function buildArcticWorld(assets: LoadedAssets): ArcticWorldRefs {
   const tPos = terrGeo.getAttribute("position");
   const tUv = terrGeo.getAttribute("uv");
   const tCol = new Float32Array(tPos.count * 3);
-  const cSnow = new THREE.Color(0xdce8f4);
-  const cBlueShadow = new THREE.Color(0x9ab8d8);
+  const cSnow = new THREE.Color(0xc9d5e2); // ADAS-232 Schnee-Albedo <= 0.84 Helligkeit
+  const cBlueShadow = new THREE.Color(0x8ea4be); // kuehles Schieferblau in Schneeschatten
   const cIceRock = new THREE.Color(0x4b5c70);
   const tmpC = new THREE.Color();
 
@@ -618,7 +619,7 @@ export function buildArcticWorld(assets: LoadedAssets): ArcticWorldRefs {
   terrGeo.computeVertexNormals();
   setUV2(terrGeo);
 
-  const snowMat = trackMat(pbrMaterial(assets.plaster, { vertexColors: true, roughness: 0.82, metalness: 0.02 }));
+  const snowMat = trackMat(pbrMaterial(assets.plaster, { vertexColors: true, roughness: 0.86, metalness: 0.0 }));
   snowMat.normalScale.set(0.18, 0.18);
   applyPbrToMaterial(snowMat, biomeBase, "snow", 14, 14, loadedTextures);
   // Dual-scale rotated world-space fBM UV-breakup (eliminates herringbone snow tiling!)
@@ -718,10 +719,10 @@ export function buildArcticWorld(assets: LoadedAssets): ArcticWorldRefs {
   setUV2(roadGeo);
 
   const roadMat = trackMat(pbrMaterial(assets.asphalt, {
-    color: 0x9aa8b8,
-    roughness: 0.44,
-    metalness: 0.14,
-    envMapIntensity: 1.45,
+    color: 0x8e9cac,
+    roughness: 0.84,
+    metalness: 0.04,
+    envMapIntensity: 0.6,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -739,7 +740,7 @@ export function buildArcticWorld(assets: LoadedAssets): ArcticWorldRefs {
   curbGeo.setIndex(curbIdx);
   curbGeo.computeVertexNormals();
   setUV2(curbGeo);
-  const snowBermMat = trackMat(pbrMaterial(assets.plaster, { color: 0xdbe9f6, roughness: 0.74, metalness: 0.05 }));
+  const snowBermMat = trackMat(pbrMaterial(assets.plaster, { color: 0xc6d3e0, roughness: 0.86, metalness: 0.0 }));
   applyPbrToMaterial(snowBermMat, biomeBase, "snow", 2, 2, loadedTextures);
   const curbMesh = new THREE.Mesh(curbGeo, snowBermMat);
   curbMesh.name = "Arctic_SnowbankBerms";
@@ -994,7 +995,7 @@ export function buildArcticWorld(assets: LoadedAssets): ArcticWorldRefs {
       pmrem.dispose();
       biomeEnvTex = env;
       scene.environment = env;
-      scene.fog = new THREE.FogExp2(0x1b2d44, 0.0021);
+      scene.fog = new THREE.FogExp2(0x3a4c64, 0.0021); // ADAS-232 kuehles Schieferblau-Grau statt fast schwarzem Dunst
       return env;
     } catch {
       return null;
@@ -1013,6 +1014,87 @@ export function buildArcticWorld(assets: LoadedAssets): ArcticWorldRefs {
   stats.frostBirches = birchMats.length;
   stats.tundraTufts = tuftMats.length;
   stats.lamps = lampCount;
+
+  // ADAS-232 Felix-Push: vorgefertigte Poly-Haven-CC0-Felsen + NVIDIA-SimReady-Props (CC-BY-4.0), instanziiert.
+  if (typeof window !== "undefined") {
+    const propBase = import.meta.env.BASE_URL ?? "/";
+    const propLoader = new GLTFLoader();
+    type PropSpot = { x: number; z: number; rot: number; s: number };
+    const placeFelixProp = (file: string, spots: PropSpot[], name: string, targetHeight: number, tint?: number) => {
+      if (!spots.length) return;
+      propLoader.load(propBase + "models/" + file, (gltf) => {
+        gltf.scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const fit = targetHeight / Math.max(0.001, box.max.y - box.min.y);
+        const parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[] = [];
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const srcMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial;
+          const mat = srcMat.clone();
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          if (phys.isMeshStandardMaterial) {
+            phys.roughness = Math.max(phys.roughness, 0.78);
+            if (tint !== undefined) phys.color.multiply(new THREE.Color(tint));
+          }
+          const geo = mesh.geometry.clone();
+          geo.applyMatrix4(mesh.matrixWorld);
+          geo.translate(0, -box.min.y, 0);
+          parts.push({ geo, mat });
+        });
+        const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+        parts.forEach((part, pi) => {
+          const im = new THREE.InstancedMesh(part.geo, part.mat, spots.length);
+          spots.forEach((sp, i) => {
+            q.setFromAxisAngle(up, sp.rot);
+            const k = fit * sp.s;
+            sc.set(k, k, k);
+            pv.set(sp.x, heightAt(sp.x, sp.z) - 0.12, sp.z);
+            mtx.compose(pv, q, sc);
+            im.setMatrixAt(i, mtx);
+          });
+          im.castShadow = false;
+          im.receiveShadow = true;
+          im.name = name + "_" + pi;
+          group.add(im);
+        });
+      });
+    };
+    const rockA: PropSpot[] = [];
+    const rockB: PropSpot[] = [];
+    const cones: PropSpot[] = [];
+    const barrels: PropSpot[] = [];
+    const crates: PropSpot[] = [];
+    const nR = road.length;
+    const startIdx = Math.floor(0.07 * nR) % nR;
+    for (let k = 0; k < 2; k++) {
+      const r = road[(startIdx + [3, 9, 16, 24, 33, 43, 54, 66][k]) % nR];
+      const side = k % 2 === 0 ? 1 : -1;
+      const lat = ROAD_HALF_W + 5.2 + (k % 3) * 1.7;
+      const spot = { x: r.x + r.nx * side * lat, z: r.z + r.nz * side * lat, rot: Math.atan2(r.tx, r.tz) + k * 0.7, s: 1.0 + (k % 3) * 0.25 };
+      if (k % 2 === 0) rockA.push(spot); else rockB.push(spot);
+    }
+    for (let k = 0; k < 2; k++) {
+      const r = road[(startIdx + 2 + k * 3) % nR];
+      const side = k % 2 === 0 ? 1 : -1;
+      const lat = ROAD_HALF_W + 2.3;
+      cones.push({ x: r.x + r.nx * side * lat, z: r.z + r.nz * side * lat, rot: Math.atan2(r.tx, r.tz), s: 1 });
+      if (k === 0) barrels.push({ x: r.x - r.nx * side * (ROAD_HALF_W + 3.2), z: r.z - r.nz * side * (ROAD_HALF_W + 3.2), rot: Math.atan2(r.tx, r.tz) + 0.3, s: 1 });
+    }
+    if (false) {
+      for (let k = 0; k < 2; k++) {
+        const r = road[(startIdx + 1 + k * 2) % nR];
+        const lat = ROAD_HALF_W + 4.6;
+        crates.push({ x: r.x + r.nx * lat, z: r.z + r.nz * lat, rot: Math.atan2(r.tx, r.tz) + 0.2 + k * 0.5, s: 1 });
+      }
+    }
+    placeFelixProp("ph_rock_07_cc0.glb", rockA, "Arctic" + "Rock07", 1.9, undefined);
+    placeFelixProp("ph_rock_09_cc0.glb", rockB, "Arctic" + "Rock09", 2.3, undefined);
+    placeFelixProp("simready_cone.glb", cones, "Arctic" + "Cone", 0.72);
+    placeFelixProp("simready_barrel.glb", barrels, "Arctic" + "Barrel", 0.95);
+    placeFelixProp("simready_crate.glb", crates, "Arctic" + "Crate", 0.8);
+  }
 
   return {
     group,

@@ -26,7 +26,8 @@ export type WorldKind =
   | "endless_redwoods"
   | "vertical_stunt_arena"
   | "stage_nordkapp_fjord"
-  | "stage_alpine_grand_tour";
+  | "stage_alpine_grand_tour"
+  | "stage_foldline_ridge";
 export const MOODS: Mood[] = ["Alpentag", "Goldener Abend", "Abendregen"];
 
 interface MoodDef {
@@ -447,6 +448,13 @@ export class PostPipeline {
       this.moteMat.size = 0.13;
       this.moteMat.opacity = 0.30;
       this.moteDriftY = -0.12;
+    } else if (kind === "stage_foldline_ridge") {
+      // LKR-104: keine weissen Glitzer-/Bokeh-Motes auf dem Foldline-Schotter
+      this.sunbeams.visible = true;
+      this.sunbeamUniforms.uColor.value.setHex(0xffe4be);
+      this.sunbeamUniforms.uIntensity.value = 0.11;
+      this.motes.visible = false;
+      this.moteDriftY = -0.14;
     } else if (kind === "stage_nordkapp_fjord" || kind === "stage_alpine_grand_tour") {
       this.sunbeams.visible = true;
       this.sunbeamUniforms.uColor.value.setHex(0xffe4be);
@@ -486,14 +494,14 @@ export class PostPipeline {
       this.sun.color.setHex(0xffe8d0);
       this.sun.intensity = 1.35;
       this.hemi.color.setHex(0x7ab8ff);
-      this.hemi.groundColor.setHex(0x180e2e);
-      this.hemi.intensity = 0.82;
+      this.hemi.groundColor.setHex(0x3a3458);
+      this.hemi.intensity = 0.96;
       this.scene.fog = new THREE.FogExp2(0x0b0e26, 0.00145);
-      this.renderer.toneMappingExposure = 0.94;
+      this.renderer.toneMappingExposure = 0.92;
       this.scene.background = null;
-      this.scene.environmentIntensity = 0.82;
+      this.scene.environmentIntensity = 0.90;
       this.bloom.threshold = 1.95;
-      this.bloom.strength = 0.10;
+      this.bloom.strength = 0.07;
       this.bloom.radius = 0.32;
       this.rain.visible = false;
       this.world.wetUniforms.uWetness.value = 0.85;
@@ -516,24 +524,36 @@ export class PostPipeline {
     }
 
     if (kind === "cosmic") {
-      this.sun.color.setHex(0xd4ecff);
-      this.sun.intensity = 1.65;
-      this.hemi.color.setHex(0x3a7ca5);
-      this.hemi.groundColor.setHex(0x0f1526);
-      this.hemi.intensity = 0.85;
-      this.scene.fog = new THREE.FogExp2(0x0b1024, 0.0040);
-      this.renderer.toneMappingExposure = 1.02;
+      this.worldSunDir = new THREE.Vector3(0.62, 0.42, 0.66).normalize();
+      this.sun.color.setHex(0xffe8ce);
+      this.sun.intensity = 2.05;
+      this.hemi.color.setHex(0x6b92d6);
+      this.hemi.groundColor.setHex(0x485878);
+      this.hemi.intensity = 1.15;
+      this.scene.fog = new THREE.FogExp2(0x0a1124, 0.0020);
+      this.renderer.toneMappingExposure = 0.92;
       this.scene.background = null;
-      this.scene.environment = this.envMaps.evening ?? null;
-      this.scene.environmentIntensity = 1.05;
-      this.bloom.threshold = 1.28;
-      this.bloom.strength = 0.16;
-      this.bloom.radius = 0.32;
+      this.scene.environmentIntensity = 1.62;
+      this.bloom.threshold = 1.72;
+      this.bloom.strength = 0.07;
+      this.bloom.radius = 0.30;
       this.rain.visible = false;
-      this.world.wetUniforms.uWetness.value = 0.78;
-      gu.uTint.value.set(0.97, 1.01, 1.06);
-      gu.uSat.value = 1.12;
-      gu.uContrast.value = 1.08;
+      this.world.wetUniforms.uWetness.value = 0.82;
+      gu.uTint.value.set(0.99, 1.01, 1.05);
+      gu.uSat.value = 1.10;
+      gu.uContrast.value = 1.07;
+      const cached = this.biomeEnvCache[kind];
+      if (cached) {
+        this.scene.environment = cached;
+      } else if (biomeWorld.applyBiomeEnvironment) {
+        const env = await biomeWorld.applyBiomeEnvironment(this.renderer, this.scene);
+        if (env) {
+          this.biomeEnvCache[kind] = env;
+          if (this.worldKind === kind) this.scene.environment = env;
+        }
+      } else {
+        this.scene.environment = this.envMaps.evening ?? null;
+      }
       return;
     }
 
@@ -541,15 +561,15 @@ export class PostPipeline {
       this.sun.color.setHex(0xffe6c2);
       this.sun.intensity = 2.15;
       this.hemi.color.setHex(0x88b4a8);
-      this.hemi.groundColor.setHex(0x283622);
-      this.hemi.intensity = 0.82;
+      this.hemi.groundColor.setHex(0x3e5236);
+      this.hemi.intensity = 0.98;
       this.scene.fog = new THREE.FogExp2(0x6c8882, 0.0024);
-      this.renderer.toneMappingExposure = 0.98;
+      this.renderer.toneMappingExposure = 0.92;
       this.scene.background = null;
       this.scene.environment = this.envMaps.day ?? null;
       this.scene.environmentIntensity = 1.02;
-      this.bloom.threshold = 1.28;
-      this.bloom.strength = 0.14;
+      this.bloom.threshold = 1.72;
+      this.bloom.strength = 0.07;
       this.bloom.radius = 0.32;
       this.rain.visible = true;
       this.world.wetUniforms.uWetness.value = 0.78;
@@ -562,16 +582,16 @@ export class PostPipeline {
     if (kind === "endless_tokyo") {
       this.sun.color.setHex(0x6488c8);
       this.sun.intensity = 0.34;
-      this.hemi.color.setHex(0x324e82);
-      this.hemi.groundColor.setHex(0x0a0e18);
-      this.hemi.intensity = 0.68;
+      this.hemi.color.setHex(0x4a6aaa);
+      this.hemi.groundColor.setHex(0x2c3c5c);
+      this.hemi.intensity = 0.92;
       this.scene.fog = new THREE.FogExp2(0x091020, 0.0020);
-      this.renderer.toneMappingExposure = 0.98;
+      this.renderer.toneMappingExposure = 0.92;
       this.scene.background = null;
       this.scene.environment = this.envMaps.night ?? null;
       this.scene.environmentIntensity = 1.05;
-      this.bloom.threshold = 1.38;
-      this.bloom.strength = 0.14;
+      this.bloom.threshold = 1.72;
+      this.bloom.strength = 0.07;
       this.bloom.radius = 0.32;
       this.rain.visible = false;
       this.world.wetUniforms.uWetness.value = 0.88;
@@ -590,11 +610,11 @@ export class PostPipeline {
       this.hemi.groundColor.setHex(0x483c32);
       this.hemi.intensity = 1.18;
       this.scene.fog = new THREE.FogExp2(0x8fa0b6, 0.00085);
-      this.renderer.toneMappingExposure = 1.02;
+      this.renderer.toneMappingExposure = 0.92;
       this.scene.background = null;
       this.scene.environmentIntensity = 1.35;
-      this.bloom.threshold = 1.38;
-      this.bloom.strength = 0.12;
+      this.bloom.threshold = 1.72;
+      this.bloom.strength = 0.07;
       this.bloom.radius = 0.28;
       this.rain.visible = false;
       this.world.wetUniforms.uWetness.value = 0.18;
@@ -613,6 +633,29 @@ export class PostPipeline {
       } else {
         this.scene.environment = this.envMaps.day ?? null;
       }
+      return;
+    }
+
+    if (kind === "stage_foldline_ridge") {
+      this.worldSunDir = new THREE.Vector3(0.72, 0.27, 0.64).normalize();
+      this.sun.color.setHex(0xffe9cc);
+      this.sun.intensity = 1.62;
+      this.hemi.color.setHex(0x8fb8e6);
+      this.hemi.groundColor.setHex(0x5e6672);
+      this.hemi.intensity = 1.16;
+      this.scene.fog = new THREE.FogExp2(0xd8b89a, 0.00072);
+      this.renderer.toneMappingExposure = 0.90;
+      this.scene.background = null;
+      this.scene.environment = this.envMaps.day ?? null;
+      this.scene.environmentIntensity = 0.98;
+      this.bloom.threshold = 1.74;
+      this.bloom.strength = 0.06;
+      this.bloom.radius = 0.28;
+      this.rain.visible = false;
+      this.world.wetUniforms.uWetness.value = 0.14;
+      gu.uTint.value.set(1.02, 1.0, 0.98);
+      gu.uSat.value = 1.10;
+      gu.uContrast.value = 1.07;
       return;
     }
 
@@ -666,15 +709,15 @@ export class PostPipeline {
       this.sun.color.setHex(0xffe6c4);
       this.sun.intensity = 2.10;
       this.hemi.color.setHex(0x92c4f0);
-      this.hemi.groundColor.setHex(0x262e3c);
-      this.hemi.intensity = 0.84;
+      this.hemi.groundColor.setHex(0x3c4658);
+      this.hemi.intensity = 0.98;
       this.scene.fog = new THREE.FogExp2(0x88b4dc, 0.00095);
-      this.renderer.toneMappingExposure = 0.96;
+      this.renderer.toneMappingExposure = 0.92;
       this.scene.background = null;
       this.scene.environment = this.envMaps.day ?? null;
       this.scene.environmentIntensity = 1.04;
-      this.bloom.threshold = 1.36;
-      this.bloom.strength = 0.14;
+      this.bloom.threshold = 1.72;
+      this.bloom.strength = 0.07;
       this.bloom.radius = 0.30;
       this.rain.visible = false;
       this.world.wetUniforms.uWetness.value = 0.24;
@@ -688,15 +731,15 @@ export class PostPipeline {
       this.sun.color.setHex(0xffd6a2);
       this.sun.intensity = 2.12;
       this.hemi.color.setHex(0x98c4ec);
-      this.hemi.groundColor.setHex(0x523222);
-      this.hemi.intensity = 0.76;
+      this.hemi.groundColor.setHex(0x6a4a38);
+      this.hemi.intensity = 0.94;
       this.scene.fog = new THREE.FogExp2(0xd8a882, 0.00115);
-      this.renderer.toneMappingExposure = 0.94;
+      this.renderer.toneMappingExposure = 0.92;
       this.scene.background = null;
       this.scene.environment = this.envMaps.day ?? null;
       this.scene.environmentIntensity = 1.02;
-      this.bloom.threshold = 1.35;
-      this.bloom.strength = 0.13;
+      this.bloom.threshold = 1.72;
+      this.bloom.strength = 0.07;
       this.bloom.radius = 0.30;
       this.rain.visible = false;
       this.world.wetUniforms.uWetness.value = 0.18;
@@ -709,16 +752,16 @@ export class PostPipeline {
     if (kind === "endless_hw_volcano") {
       this.sun.color.setHex(0xff9b5a);
       this.sun.intensity = 1.45;
-      this.hemi.color.setHex(0x6e3a28);
-      this.hemi.groundColor.setHex(0x28100a);
-      this.hemi.intensity = 0.72;
+      this.hemi.color.setHex(0x8a5640);
+      this.hemi.groundColor.setHex(0x5a3a2c);
+      this.hemi.intensity = 0.92;
       this.scene.fog = new THREE.FogExp2(0x26120e, 0.00185);
-      this.renderer.toneMappingExposure = 0.96;
+      this.renderer.toneMappingExposure = 0.92;
       this.scene.background = null;
       this.scene.environment = this.envMaps.evening ?? null;
       this.scene.environmentIntensity = 0.88;
-      this.bloom.threshold = 1.35;
-      this.bloom.strength = 0.15;
+      this.bloom.threshold = 1.72;
+      this.bloom.strength = 0.07;
       this.bloom.radius = 0.32;
       this.rain.visible = false;
       this.world.wetUniforms.uWetness.value = 0.32;
@@ -732,15 +775,15 @@ export class PostPipeline {
       this.sun.color.setHex(0xffc892);
       this.sun.intensity = 1.35;
       this.hemi.color.setHex(0x98b8dc);
-      this.hemi.groundColor.setHex(0x24364a);
-      this.hemi.intensity = 0.64;
+      this.hemi.groundColor.setHex(0x3c5068);
+      this.hemi.intensity = 0.88;
       this.scene.fog = new THREE.FogExp2(0xb8968a, 0.00105);
       this.renderer.toneMappingExposure = 0.84;
       this.scene.background = null;
       this.scene.environment = this.envMaps.evening ?? this.envMaps.day ?? null;
       this.scene.environmentIntensity = 0.82;
       this.bloom.threshold = 1.75;
-      this.bloom.strength = 0.08;
+      this.bloom.strength = 0.07;
       this.bloom.radius = 0.30;
       this.rain.visible = false;
       this.world.wetUniforms.uWetness.value = 0.22;
@@ -775,16 +818,16 @@ export class PostPipeline {
     if (kind === "endless_street") {
       this.sun.color.setHex(0x88a8dc);
       this.sun.intensity = 0.52;
-      this.hemi.color.setHex(0x324a78);
-      this.hemi.groundColor.setHex(0x0c101a);
-      this.hemi.intensity = 0.56;
+      this.hemi.color.setHex(0x4c68a0);
+      this.hemi.groundColor.setHex(0x2e3e5c);
+      this.hemi.intensity = 0.88;
       this.scene.fog = new THREE.FogExp2(0x0d1424, 0.0024);
-      this.renderer.toneMappingExposure = 0.94;
+      this.renderer.toneMappingExposure = 0.92;
       this.scene.background = null;
       this.scene.environment = this.envMaps.evening ?? null;
       this.scene.environmentIntensity = 0.55;
-      this.bloom.threshold = 1.48;
-      this.bloom.strength = 0.14;
+      this.bloom.threshold = 1.72;
+      this.bloom.strength = 0.07;
       this.rain.visible = false;
       this.world.wetUniforms.uWetness.value = 0.78;
       gu.uTint.value.set(0.98, 0.99, 1.05);
@@ -796,19 +839,19 @@ export class PostPipeline {
     if (kind === "desert" || kind === "jungle" || kind === "arctic") {
       this.rain.visible = false;
       this.scene.background = null;
-      this.bloom.threshold = 1.28;
+      this.bloom.threshold = 1.72;
       this.bloom.radius = 0.32;
       if (kind === "desert") {
         this.sun.color.setHex(0xffd8a0);
         this.sun.intensity = 2.18;
         this.hemi.color.setHex(0xffcda0);
-        this.hemi.groundColor.setHex(0x5e3820);
-        this.hemi.intensity = 0.60;
+        this.hemi.groundColor.setHex(0x7a5438);
+        this.hemi.intensity = 0.86;
         this.scene.fog = new THREE.FogExp2(0xdba476, 0.00155);
         this.renderer.toneMappingExposure = 0.92;
         this.scene.environmentIntensity = 1.02;
-        this.bloom.threshold = 1.28;
-        this.bloom.strength = 0.12;
+        this.bloom.threshold = 1.72;
+        this.bloom.strength = 0.07;
         this.world.wetUniforms.uWetness.value = 0.12;
         gu.uTint.value.set(1.05, 1.0, 0.94);
         gu.uSat.value = 1.10;
@@ -817,13 +860,13 @@ export class PostPipeline {
         this.sun.color.setHex(0xfff0d0);
         this.sun.intensity = 2.25;
         this.hemi.color.setHex(0x9bd6c8);
-        this.hemi.groundColor.setHex(0x1f3a20);
-        this.hemi.intensity = 0.85;
+        this.hemi.groundColor.setHex(0x345834);
+        this.hemi.intensity = 0.98;
         this.scene.fog = new THREE.FogExp2(0x6e988c, 0.00195);
-        this.renderer.toneMappingExposure = 0.97;
+        this.renderer.toneMappingExposure = 0.92;
         this.scene.environmentIntensity = 1.06;
-        this.bloom.threshold = 1.28;
-        this.bloom.strength = 0.15;
+        this.bloom.threshold = 1.72;
+        this.bloom.strength = 0.07;
         this.world.wetUniforms.uWetness.value = 0.72;
         gu.uTint.value.set(0.98, 1.03, 0.98);
         gu.uSat.value = 1.12;
@@ -835,10 +878,10 @@ export class PostPipeline {
         this.hemi.groundColor.setHex(0x2a3c54);
         this.hemi.intensity = 0.88;
         this.scene.fog = new THREE.FogExp2(0x2c4260, 0.00175);
-        this.renderer.toneMappingExposure = 0.99;
+        this.renderer.toneMappingExposure = 0.92;
         this.scene.environmentIntensity = 1.08;
-        this.bloom.threshold = 1.30;
-        this.bloom.strength = 0.16;
+        this.bloom.threshold = 1.72;
+        this.bloom.strength = 0.07;
         this.world.wetUniforms.uWetness.value = 0.62;
         gu.uTint.value.set(0.95, 1.0, 1.07);
         gu.uSat.value = 1.08;

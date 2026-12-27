@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { createSoftCircleSpriteTexture } from "../render/softSprite";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { LoadedAssets, fbm, hash2 } from "./assets";
@@ -235,6 +236,60 @@ function createRadialGlowTex(size = 64): THREE.DataTexture {
   return tex;
 }
 
+
+function makeMarbleColumnGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const push = (g: THREE.BufferGeometry) => { parts.push(g.index ? g.toNonIndexed() : g); };
+  const base1 = new THREE.CylinderGeometry(1.42, 1.58, 0.36, 16, 1, false);
+  base1.translate(0, 0.18, 0);
+  push(base1);
+  const base2 = new THREE.CylinderGeometry(1.16, 1.34, 0.30, 16, 1, false);
+  base2.translate(0, 0.51, 0);
+  push(base2);
+  const shaft = new THREE.CylinderGeometry(0.70, 0.84, 7.2, 32, 3, false);
+  shaft.translate(0, 0.66 + 3.6, 0);
+  const pos = shaft.getAttribute("position");
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const ang = Math.atan2(z, x);
+    const flute = 1 + 0.065 * Math.cos(ang * 16);
+    pos.setXYZ(i, x * flute, y, z * flute);
+  }
+  shaft.computeVertexNormals();
+  push(shaft);
+  const neck = new THREE.CylinderGeometry(0.86, 0.72, 0.26, 16, 1, false);
+  neck.translate(0, 8.0, 0);
+  push(neck);
+  const merged = mergeGeometries(parts, false)!;
+  parts.forEach((g) => g.dispose());
+  const uv = merged.getAttribute("uv");
+  if (uv && !merged.getAttribute("uv2")) merged.setAttribute("uv2", new THREE.BufferAttribute(new Float32Array(uv.array as ArrayLike<number>), 2));
+  return merged;
+}
+
+function makeMarbleCapitalGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const push = (g: THREE.BufferGeometry) => { parts.push(g.index ? g.toNonIndexed() : g); };
+  const cap = new THREE.CylinderGeometry(1.22, 0.92, 0.38, 16, 1, false);
+  cap.translate(0, 8.32, 0);
+  push(cap);
+  const abacus = new THREE.CylinderGeometry(1.28, 1.22, 0.16, 8, 1, false);
+  abacus.translate(0, 8.58, 0);
+  push(abacus);
+  const merged = mergeGeometries(parts, false)!;
+  parts.forEach((g) => g.dispose());
+  return merged;
+}
+
+function makeCrystalFinialGeometry(): THREE.BufferGeometry {
+  const gem = new THREE.OctahedronGeometry(0.62, 0);
+  gem.scale(0.72, 1.55, 0.72);
+  gem.translate(0, 9.55, 0);
+  const flat = gem.index ? gem.toNonIndexed() : gem;
+  flat.computeVertexNormals();
+  return flat;
+}
+
 function makeCrystalCathedralGeometry(): THREE.BufferGeometry {
   const geos: THREE.BufferGeometry[] = [];
   const specs: [number, number, number, number, number, number, number][] = [
@@ -370,9 +425,11 @@ function buildAstralisSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value:
 
         vec3 zenithCol = vec3(0.012, 0.016, 0.055);
         vec3 midCol    = vec3(0.045, 0.028, 0.125);
-        vec3 horizCol  = vec3(0.16, 0.055, 0.24);
+        vec3 horizCol  = vec3(0.50, 0.27, 0.24);
+        vec3 horizWarm = vec3(0.66, 0.42, 0.26);
         vec3 col = mix(horizCol, midCol, smoothstep(-0.04, 0.28, elev));
         col = mix(col, zenithCol, smoothstep(0.22, 0.82, elev));
+        col = mix(col, horizWarm, exp(-pow(max(elev, 0.0) * 9.0, 2.0)) * 0.55);
 
         // Rotierende Twin-Core Spiralgalaxie
         vec3 gAxis = normalize(vec3(0.18, 0.86, -0.46));
@@ -461,8 +518,24 @@ function buildAstralisSkyDome(): { mesh: THREE.Mesh; uniforms: { uTime: { value:
           col += sCol * star * 1.35;
         }
 
+        // Felix-Yang backlit volumetric horizon clouds (warm golden-peach rim + cool twilight indigo belly)
+        if (elev > 0.01 && elev < 0.48) {
+          vec2 cuv = d.xz / (elev + 0.18) * 0.48 + vec2(uTime * 0.006, -uTime * 0.003);
+          float c1 = fbm2(cuv * 1.45);
+          float c2 = fbm2(cuv * 3.1 + vec2(c1 * 1.2, -c1 * 0.7));
+          float cloudDensity = smoothstep(0.46, 0.78, c1 * 0.65 + c2 * 0.45);
+          float bandMask = smoothstep(0.01, 0.10, elev) * smoothstep(0.46, 0.18, elev);
+          float cAlpha = cloudDensity * bandMask * 0.62;
+          float sunAlign = pow(max(0.0, dot(d, sunDir)), 3.0);
+          vec3 cloudShadow = vec3(0.14, 0.15, 0.28);
+          vec3 cloudLit = mix(vec3(0.76, 0.48, 0.42), vec3(1.12, 0.80, 0.54), sunAlign);
+          float rimLit = smoothstep(0.32, 0.76, c2) * (0.45 + 0.55 * sunAlign);
+          vec3 cloudCol = mix(cloudShadow, cloudLit, rimLit);
+          col = mix(col, cloudCol, cAlpha);
+        }
+
         float fogBand = exp(-abs(elev) * 14.0);
-        col += vec3(0.22, 0.08, 0.34) * fogBand * 0.55;
+        col += vec3(0.30, 0.16, 0.20) * fogBand * 0.45;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -573,8 +646,8 @@ export function buildLunaDreamWorld(_assets: LoadedAssets): LunaDreamWorldRefs {
       vertexColors: true,
       normalMap: basaltNormal,
       normalScale: new THREE.Vector2(1.15, 1.15),
-      roughness: 0.48,
-      metalness: 0.34,
+      roughness: 0.84,
+      metalness: 0.04,
     }));
     const tMesh = new THREE.Mesh(tGeo, tMat);
     tMesh.name = "Astralis_ObsidianTerrain";
@@ -626,13 +699,62 @@ export function buildLunaDreamWorld(_assets: LoadedAssets): LunaDreamWorldRefs {
     hGeo.computeVertexNormals();
     const hMat = trackMat(new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.36,
-      metalness: 0.52,
+      roughness: 0.80,
+      metalness: 0.08,
       flatShading: true,
     }));
     const hMesh = new THREE.Mesh(hGeo, hMat);
     hMesh.name = "Astralis_CrystalHorizon";
+    hMesh.visible = false; // jagged pitch-black distant crystal massif read as overhead sky shards; removed for clean pastel Felix-Yang sky
     group.add(hMesh);
+  }
+
+  // 3b. Reflective Caustic Dream Water Lagoon in low valleys (1 Draw Call, Felix-Yang water & caustics)
+  {
+    const waterGeo = trackGeo(new THREE.PlaneGeometry(WORLD_HALF * 2.1, WORLD_HALF * 2.1, 1, 1));
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMat = trackMat(new THREE.MeshPhysicalMaterial({
+      color: 0x0b1f38,
+      roughness: 0.08,
+      metalness: 0.18,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.06,
+      envMapIntensity: 1.68,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+    }));
+    waterMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = dreamTime;
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vWPos;")
+        .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `
+          #include <common>
+          uniform float uTime;
+          varying vec3 vWPos;
+          float cWave(vec2 p, float t) {
+            float w1 = sin(p.x * 0.42 + t * 1.15) * cos(p.y * 0.38 - t * 0.92);
+            float w2 = sin((p.x * 0.71 - p.y * 0.64) * 0.55 + t * 1.55);
+            float w3 = cos((p.x * 0.31 + p.y * 0.82) * 0.88 - t * 1.25);
+            return pow(clamp(0.5 + 0.5 * (w1 * 0.45 + w2 * 0.35 + w3 * 0.20), 0.0, 1.0), 4.0);
+          }
+        `)
+        .replace("#include <emissivemap_fragment>", `
+          #include <emissivemap_fragment>
+          float caust = cWave(vWPos.xz, uTime) + 0.55 * cWave(vWPos.xz * 1.65 + 7.3, -uTime * 0.8);
+          vec3 vDir = normalize(cameraPosition - vWPos);
+          float fres = pow(1.0 - max(dot(vDir, vec3(0.0, 1.0, 0.0)), 0.0), 3.0);
+          vec3 caustCol = mix(vec3(0.14, 0.72, 0.94), vec3(0.98, 0.74, 0.44), clamp(fres * 0.9, 0.0, 1.0));
+          totalEmissiveRadiance += caustCol * caust * 0.24 + vec3(0.28, 0.46, 0.72) * fres * 0.16;
+        `);
+    };
+    const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+    waterMesh.name = "Astralis_CausticLagoon";
+    waterMesh.position.y = 1.15;
+    waterMesh.receiveShadow = true;
+    group.add(waterMesh);
   }
 
   // 4. Liquid-Prism Mirror-Obsidian Track + Biolumineszente Randbaender + Goldene Speed-Chevrons (3 Draw Calls)
@@ -675,14 +797,35 @@ export function buildLunaDreamWorld(_assets: LoadedAssets): LunaDreamWorldRefs {
     roadGeo.setIndex(rIdx);
     roadGeo.computeVertexNormals();
     setUV2(roadGeo);
+    // Poly Haven CC0 Marble PBR (marble_01) for photoreal dark obsidian-marble dream roadway
+    const texBase = import.meta.env.BASE_URL ?? "/";
+    const phLoader = new THREE.TextureLoader();
+    const mkMarbleTex = (file: string, srgb: boolean, rx: number, ry: number) => {
+      const t = phLoader.load(`${texBase}textures/astralis/${file}`);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.repeat.set(rx, ry);
+      t.anisotropy = 8;
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      disposableTexs.push(t);
+      return t;
+    };
+    const marbleDiff = mkMarbleTex("marble_diff.jpg", true, 1.5, 1.5);
+    const marbleNor = mkMarbleTex("marble_nor.jpg", false, 1.5, 1.5);
+    const marbleArm = mkMarbleTex("marble_arm.jpg", false, 1.5, 1.5);
+
     const roadMat = trackMat(new THREE.MeshPhysicalMaterial({
-      color: 0x10121c,
-      roughness: 0.16,
+      color: 0x3b425c,
+      map: marbleDiff,
+      normalMap: marbleNor,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      roughnessMap: marbleArm,
+      aoMap: marbleArm,
+      aoMapIntensity: 0.72,
+      roughness: 0.36,
       metalness: 0.28,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-      normalMap: obsidianNormal,
-      normalScale: new THREE.Vector2(0.32, 0.32),
+      clearcoat: 0.58,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.48,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -806,33 +949,33 @@ export function buildLunaDreamWorld(_assets: LoadedAssets): LunaDreamWorldRefs {
 
   // 6. Schwebende facettierte Kristall-Kathedralen & invertierte Megalithen (2 Draw Calls, opake Kristall-Shader)
   interface FloatBody { x: number; y0: number; z: number; rotY0: number; rotSpeed: number; bobAmp: number; bobPhase: number; sx: number; sy: number; sz: number; }
-  const spireGeo = trackGeo(makeCrystalCathedralGeometry());
-  const spireMat = trackMat(new THREE.MeshPhysicalMaterial({
-    color: 0x261a58,
-    roughness: 0.16,
-    metalness: 0.65,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
-    normalMap: crystalNormal,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    emissive: 0x163868,
-    emissiveIntensity: 0.35,
-    flatShading: true,
-  }));
-  spireMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = dreamTime;
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vCrystPos;")
-      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvCrystPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;");
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform float uTime;\nvarying vec3 vCrystPos;")
-      .replace("#include <emissivemap_fragment>", `
-        #include <emissivemap_fragment>
-        float shimmer = 0.5 + 0.5 * sin(vCrystPos.y * 0.45 - uTime * 1.6 + vCrystPos.x * 0.08);
-        vec3 irid = mix(vec3(0.14, 0.86, 1.15), vec3(0.95, 0.24, 0.92), shimmer);
-        totalEmissiveRadiance += irid * 0.32;
-      `);
+  const spireGeo = trackGeo(makeMarbleColumnGeometry());
+  const astralisTexBase = import.meta.env.BASE_URL ?? "/";
+  const astralisTexLoader = new THREE.TextureLoader();
+  const loadAstralisMarble = (file: string, srgb: boolean): THREE.Texture | null => {
+    if (typeof window === "undefined") return null;
+    const t = astralisTexLoader.load(astralisTexBase + "textures/" + file);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(2.0, 3.0);
+    t.anisotropy = 4;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
   };
+  const marbleDiffA = loadAstralisMarble("astralis_marble_diff.jpg", true);
+  const marbleNorA = loadAstralisMarble("astralis_marble_nor.jpg", false);
+  const marbleArmA = loadAstralisMarble("astralis_marble_arm.jpg", false);
+  const spireMat = trackMat(new THREE.MeshStandardMaterial({
+    color: 0xf2ece2,
+    roughness: 0.62,
+    metalness: 0.04,
+    map: marbleDiffA,
+    normalMap: marbleNorA,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    roughnessMap: marbleArmA,
+    aoMap: marbleArmA,
+    flatShading: false,
+    envMapIntensity: 1.05,
+  }));
   const spires: FloatBody[] = [];
   for (let k = 0; k < 240 && spires.length < 44; k++) {
     const x = (hash2(k, 1, 503) * 2 - 1) * (WORLD_HALF - 16);
@@ -843,7 +986,9 @@ export function buildLunaDreamWorld(_assets: LoadedAssets): LunaDreamWorldRefs {
     spires.push({ x, y0: heightAt(x, z) - 0.6, z, rotY0: hash2(k, 4, 503) * Math.PI * 2, rotSpeed: 0, bobAmp: 0, bobPhase: 0, sx: sc, sy: sc * (0.9 + hash2(k, 5, 503) * 0.7), sz: sc });
   }
   const spireInst = new THREE.InstancedMesh(spireGeo, spireMat, spires.length);
-  spireInst.name = "Astralis_CrystalCathedrals";
+  spireInst.name = "Astralis_MarbleColumns";
+  spireInst.castShadow = false;
+  spireInst.receiveShadow = true;
   const tmpM = new THREE.Matrix4();
   const tmpP = new THREE.Vector3();
   const tmpQ = new THREE.Quaternion();
@@ -856,8 +1001,27 @@ export function buildLunaDreamWorld(_assets: LoadedAssets): LunaDreamWorldRefs {
   spireInst.instanceMatrix.needsUpdate = true;
   group.add(spireInst);
 
+  // Satin-Gold-Kapitelle + gedaempftes warm-goldenes Kristall-Top (statt Neon-Pink/Cyan-Kegel)
+  const capitalGeo = trackGeo(makeMarbleCapitalGeometry());
+  const capitalMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xc9a45a, roughness: 0.24, metalness: 0.88, flatShading: false, envMapIntensity: 1.35 }));
+  const capitalInst = new THREE.InstancedMesh(capitalGeo, capitalMat, spires.length);
+  capitalInst.name = "Astralis_GoldCapitals";
+  const finialGeo = trackGeo(makeCrystalFinialGeometry());
+  const finialMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xe6d3a4, roughness: 0.28, metalness: 0.22, emissive: 0x8a6a32, emissiveIntensity: 0.18, flatShading: false, envMapIntensity: 1.2 }));
+  const finialInst = new THREE.InstancedMesh(finialGeo, finialMat, spires.length);
+  finialInst.name = "Astralis_CrystalFinials";
+  spires.forEach((b, i) => {
+    tmpM.compose(tmpP.set(b.x, b.y0, b.z), tmpQ.setFromEuler(tmpE.set(0, b.rotY0, 0)), tmpS.set(b.sx, b.sy, b.sz));
+    capitalInst.setMatrixAt(i, tmpM);
+    finialInst.setMatrixAt(i, tmpM);
+  });
+  capitalInst.instanceMatrix.needsUpdate = true;
+  finialInst.instanceMatrix.needsUpdate = true;
+  capitalInst.castShadow = false; finialInst.castShadow = false;
+  group.add(capitalInst, finialInst);
+
   const megaGeo = trackGeo(makeFloatingMegalithGeometry());
-  const megaMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x161428, roughness: 0.24, metalness: 0.78, emissive: 0x3a1868, emissiveIntensity: 0.28, flatShading: true }));
+  const megaMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x262844, roughness: 0.26, metalness: 0.68, emissive: 0x2e1658, emissiveIntensity: 0.24, normalMap: basaltNormal, normalScale: new THREE.Vector2(0.45, 0.45), flatShading: false, envMapIntensity: 1.35 }));
   const megaliths: FloatBody[] = [];
   for (let k = 0; k < 180 && megaliths.length < 26; k++) {
     const x = (hash2(k, 1, 619) * 2 - 1) * (WORLD_HALF - 18);
@@ -877,6 +1041,7 @@ export function buildLunaDreamWorld(_assets: LoadedAssets): LunaDreamWorldRefs {
   const megaInst = new THREE.InstancedMesh(megaGeo, megaMat, megaliths.length);
   megaInst.name = "Astralis_FloatingMegaliths";
   megaInst.frustumCulled = false;
+  megaInst.visible = false; // pitch-black sky shards removed for clean pastel Felix-Yang sky
   group.add(megaInst);
 
   // 7. Animierte Liquid-Light-Wasserfall-Kaskaden ueber den Schluchten (1 Draw Call)
@@ -996,6 +1161,35 @@ export function buildLunaDreamWorld(_assets: LoadedAssets): LunaDreamWorldRefs {
   lampGlows.instanceMatrix.needsUpdate = true;
   group.add(pylonInst, headInst, lampGlows);
 
+  // Felix-Yang Hero-Landmarken: 4 x astralis_dream_arch_spire_aaa.glb (Blender Cycles-AO, 0 Transmission), quer ueber der Fahrbahn, min_y auf Strassenhoehe
+  {
+    const heroBase = import.meta.env.BASE_URL ?? "/";
+    const heroLoader = new GLTFLoader();
+    const heroMarks = [0.04, 0.29, 0.54, 0.79];
+    heroLoader.load(`${heroBase}models/astralis_dream_arch_spire_aaa.glb`, (gltf) => {
+      gltf.scene.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.castShadow = false;
+        m.receiveShadow = true;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          const phys = mat as THREE.MeshPhysicalMaterial;
+          if (phys.transmission) phys.transmission = 0;
+          phys.envMapIntensity = 1.0;
+        }
+      });
+      for (const frac of heroMarks) {
+        const p = road[Math.floor(frac * nRoad) % nRoad];
+        const clone = gltf.scene.clone(true);
+        clone.name = "Astralis_DreamArchSpire";
+        clone.position.set(p.x, p.y, p.z);
+        clone.rotation.y = Math.atan2(p.tx, p.tz);
+        group.add(clone);
+      }
+    });
+  }
+
   // 10. 3D Reaktiver Sternenstaub- & Prismenfunken-Partikel-Vortex (600 Points, 1 Draw Call)
   const starCount = 600;
   const starPos = new Float32Array(starCount * 3);
@@ -1114,10 +1308,10 @@ export function buildLunaDreamWorld(_assets: LoadedAssets): LunaDreamWorldRefs {
       (envSky.mesh.material as THREE.Material).dispose();
       pmrem.dispose();
       scene.environment = biomeEnvTex;
-      scene.fog = new THREE.FogExp2(0x160a28, 0.00145);
+      scene.fog = new THREE.FogExp2(0x3a2636, 0.00135);
       return biomeEnvTex;
     } catch {
-      scene.fog = new THREE.FogExp2(0x160a28, 0.00145);
+      scene.fog = new THREE.FogExp2(0x3a2636, 0.00135);
       return null;
     }
   };

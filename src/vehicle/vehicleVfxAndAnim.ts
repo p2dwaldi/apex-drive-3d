@@ -274,13 +274,13 @@ export function computeChassisAnim(
 
   const accelTorque = throttle * (1.05 - 0.35 * clamp(speedKmh / 280, 0, 1)) * (input.nitrousActive ? 1.35 : 1.0);
   const brakeDive = brake * clamp(0.35 + speedFactor * 0.85, 0.25, 1.25);
-  const targetPitch = grounded ? clamp((accelTorque * 0.048) - (brakeDive * 0.068), -0.085, 0.065) : 0.015;
+  const targetPitch = grounded ? clamp((accelTorque * 0.058) - (brakeDive * 0.082), -0.105, 0.08) : 0.015;
 
   const latFactor =
     input.lateralAccelMs2 !== undefined
       ? clamp(finiteOr(input.lateralAccelMs2, 0) / 14, -1.2, 1.2)
       : steer * clamp(speedFactor * 1.15, 0, 1.15);
-  const targetRoll = grounded ? clamp(-latFactor * 0.072, -0.095, 0.095) : 0;
+  const targetRoll = grounded ? clamp(-latFactor * 0.088, -0.115, 0.115) : 0;
   const targetHeave = grounded ? 0 : 0.045;
 
   const pitchK = 88.0;
@@ -617,8 +617,8 @@ export class VehicleVfxAndAnim {
     const outerGeo = buildSculptedFlameGeometry(12, 1.05, 0.145);
     this.n2oOuterMat = new THREE.MeshStandardMaterial({
       name: "VFX_N2O_OuterFlame",
-      color: 0x0ea5ff,
-      emissive: 0x0088ff,
+      color: 0x3f7dff,
+      emissive: 0x1f5cff,
       emissiveIntensity: 0.42,
       roughness: 0.4,
       metalness: 0.0,
@@ -639,8 +639,8 @@ export class VehicleVfxAndAnim {
     const innerGeo = buildSculptedFlameGeometry(8, 0.62, 0.072);
     this.n2oInnerMat = new THREE.MeshStandardMaterial({
       name: "VFX_N2O_InnerCore",
-      color: 0x80f4ff,
-      emissive: 0x38e8ff,
+      color: 0xd8fbff,
+      emissive: 0x9ff6ff,
       emissiveIntensity: 0.44,
       roughness: 0.3,
       metalness: 0.0,
@@ -703,8 +703,8 @@ export class VehicleVfxAndAnim {
     const backfireGeo = buildSculptedFlameGeometry(8, 0.46, 0.125);
     this.backfireMat = new THREE.MeshStandardMaterial({
       name: "VFX_Exhaust_BackfirePop",
-      color: 0xffa424,
-      emissive: 0xff6200,
+      color: 0xffb23a,
+      emissive: 0xff7a12,
       emissiveIntensity: 0.44,
       roughness: 0.35,
       metalness: 0.0,
@@ -888,13 +888,30 @@ export class VehicleVfxAndAnim {
           const vz = -cosH * kickBack + (this.nextRand(wIdx + 5) - 0.5) * 1.4;
 
           if (surf === "wet" || surf === "rain") {
-            this.spawnParticle(wx, wy, wz, vx, vy * 1.35, vz, 0.55, 0.24, 1.15, 0.78, 0.88, 0.98);
+            // Feiner, nebliger Wasserspray: kleine Tropfen + groesserer Dunstschleier
+            this.spawnParticle(wx, wy, wz, vx * 1.2, vy * 1.5, vz * 1.2, 0.42, 0.10, 0.55, 0.84, 0.92, 1.0);
+            if ((this.particleCursor & 1) === 0) this.spawnParticle(wx, wy + 0.1, wz, vx * 0.6, vy * 0.9, vz * 0.6, 0.8, 0.35, 1.35, 0.80, 0.86, 0.94);
           } else if (surf === "snow") {
             this.spawnParticle(wx, wy, wz, vx, vy * 1.25, vz, 0.68, 0.26, 1.28, 0.94, 0.97, 1.0);
           } else if (surf === "dirt" || surf === "gravel" || surf === "grass") {
             this.spawnParticle(wx, wy, wz, vx, vy * 1.1, vz, 0.82, 0.28, 1.42, 0.80, 0.66, 0.48);
           } else {
-            this.spawnParticle(wx, wy, wz, vx * 0.7, vy * 0.85, vz * 0.7, 0.95, 0.30, 1.55, 0.86, 0.88, 0.91);
+            // Geschichteter Drift-Rauch: dichter heller Kern-Puff + weicher, groesserer Schleier
+            this.spawnParticle(wx, wy, wz, vx * 0.7, vy * 0.85, vz * 0.7, 0.7, 0.22, 0.95, 0.93, 0.94, 0.96);
+            this.spawnParticle(wx, wy + 0.08, wz, vx * 0.5, vy * 1.0, vz * 0.5, 1.15, 0.42, 1.75, 0.80, 0.82, 0.86);
+            // Feine heisse orange-goldene Drift-/Schleif-Funken
+            if (slip > 0.3) {
+              for (let k = 0; k < 2; k++) {
+                const sv = 2.2 + this.nextRand(wIdx + 20 + k) * 3.0;
+                this.spawnParticle(
+                  wx, wy - 0.02, wz,
+                  -sinH * sv + (this.nextRand(wIdx + 30 + k) - 0.5) * 2.4,
+                  0.9 + this.nextRand(wIdx + 40 + k) * 1.6,
+                  -cosH * sv + (this.nextRand(wIdx + 50 + k) - 0.5) * 2.4,
+                  0.26, 0.07, 0.025, 1.0, 0.62, 0.18,
+                );
+              }
+            }
           }
         }
       }

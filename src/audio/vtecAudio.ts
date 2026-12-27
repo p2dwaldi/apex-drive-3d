@@ -44,6 +44,14 @@ export class VtecAudio {
   private ambience: AmbienceKind = "swiss";
   enabled = true;
   started = false;
+  private masterVolume = 0.8;
+
+  setMasterVolume(vol01: number) {
+    this.masterVolume = Math.max(0, Math.min(1, vol01));
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this.masterVolume * 0.65, this.ctx.currentTime, 0.04);
+    }
+  }
 
   setMode(m: EngineAudioMode) {
     this.mode = m;
