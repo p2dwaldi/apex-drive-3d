@@ -586,6 +586,14 @@ export class VehicleVfxAndAnim {
     dt: 1 / 60,
   };
 
+  /** v1.0.6: Schnee-Biom (arctic / stage_alpine_grand_tour) -> pulvrige Schnee-Gischt. */
+  snowBiome = false;
+  snowSpraySpawns = 0;
+  setSnowBiome(on: boolean): void {
+    this.snowBiome = on;
+    if (!on) this.snowSpraySpawns = 0;
+  }
+
   constructor(config: VehicleVfxConfig = {}) {
     this.group.name = "VehicleVfxAndAnim_Root";
     this.vehicleRoot = config.vehicleRoot;
@@ -855,7 +863,7 @@ export class VehicleVfxAndAnim {
 
     // 4. SURFACE-AWARE TIRE DUST / DRIFT SMOKE / RAIN SPRAY EMISSION
     if (grounded) {
-      const surf = input.surface;
+      const surf: VfxSurface = this.snowBiome ? "snow" : input.surface;
       const isLoose = surf === "dirt" || surf === "gravel" || surf === "grass" || surf === "snow";
       const isWet = surf === "wet" || surf === "rain";
 
@@ -883,6 +891,10 @@ export class VehicleVfxAndAnim {
           const wy = py + wo.y + 0.06;
           const wz = pz - wo.x * sinH + wo.z * cosH + (this.nextRand(wIdx + 2) - 0.5) * 0.18;
           const kickBack = clamp(speedKmh * 0.04, 0.8, 5.5);
+          // v1.0.6: Schnee-Gischt hinter das Heck versetzen, damit sie in der Verfolger-Cam sichtbar aufwirbelt
+          const snowBack = surf === "snow" ? 1.1 + clamp(speedKmh / 120, 0, 1.2) : 0;
+          const sx = wx - sinH * snowBack;
+          const sz = wz - cosH * snowBack;
           const vx = -sinH * kickBack + (this.nextRand(wIdx + 3) - 0.5) * 1.4;
           const vy = 0.65 + this.nextRand(wIdx + 4) * 1.1;
           const vz = -cosH * kickBack + (this.nextRand(wIdx + 5) - 0.5) * 1.4;
@@ -892,7 +904,13 @@ export class VehicleVfxAndAnim {
             this.spawnParticle(wx, wy, wz, vx * 1.2, vy * 1.5, vz * 1.2, 0.42, 0.10, 0.55, 0.84, 0.92, 1.0);
             if ((this.particleCursor & 1) === 0) this.spawnParticle(wx, wy + 0.1, wz, vx * 0.6, vy * 0.9, vz * 0.6, 0.8, 0.35, 1.35, 0.80, 0.86, 0.94);
           } else if (surf === "snow") {
-            this.spawnParticle(wx, wy, wz, vx, vy * 1.25, vz, 0.68, 0.26, 1.28, 0.94, 0.97, 1.0);
+            // v1.0.6: pulvrige eisweiss / hellblaue Schnee-Gischt (0xdff2ff / 0xeef7ff), Zero-GC aus dem Pool
+            const paleBlue = (this.particleCursor & 1) === 0;
+            const puff = 1.0 + clamp(speedKmh / 160, 0, 0.9) + clamp(slip, 0, 1) * 0.45;
+            if (paleBlue) this.spawnParticle(sx, wy + 0.05, sz, vx * 1.05, vy * 1.2, vz * 1.05, 0.95, 0.55 * puff, 2.3 * puff, 0.875, 0.949, 1.0);
+            else this.spawnParticle(sx, wy + 0.05, sz, vx, vy * 1.1, vz, 0.9, 0.5 * puff, 2.1 * puff, 0.933, 0.969, 1.0);
+            this.spawnParticle(sx - sinH * 0.6, wy + 0.25, sz - cosH * 0.6, vx * 0.55, vy * 0.75, vz * 0.55, 1.25, 0.9 * puff, 3.0 * puff, 0.90, 0.955, 1.0);
+            this.snowSpraySpawns++;
           } else if (surf === "dirt" || surf === "gravel" || surf === "grass") {
             this.spawnParticle(wx, wy, wz, vx, vy * 1.1, vz, 0.82, 0.28, 1.42, 0.80, 0.66, 0.48);
           } else {
@@ -1060,4 +1078,74 @@ export class VehicleVfxAndAnim {
     }
     this.group.clear();
   }
+}
+
+/**
+ * v1.0.6: Helle pulvrige Schnee-Randdecken (1 Mesh, 1 Draw Call) entlang beider Fahrbahnraender.
+ * Wird pro Welt einmal gebaut und an world.group gehaengt.
+ */
+export function ensureRoadsideSnowCover(
+  world: { group: THREE.Group; road: { x: number; y: number; z: number; nx: number; nz: number; s: number }[] },
+  kind: string,
+): THREE.Mesh | null {
+  if (kind !== "arctic" && kind !== "stage_alpine_grand_tour") return null;
+  const existing = world.group.getObjectByName("RoadsideSnowCover");
+  if (existing) return existing as THREE.Mesh;
+  const road = world.road;
+  const n = road.length;
+  if (n < 2) return null;
+  const first = road[0], last = road[n - 1];
+  const closed = Math.hypot(first.x - last.x, first.z - last.z) < 14;
+  const inner = kind === "arctic" ? 4.72 : 6.95;
+  const outer = kind === "arctic" ? 6.55 : 9.35;
+  const crest = kind === "arctic" ? 0.66 : 0.34;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const cIn = new THREE.Color(0xf2f8ff);
+  const cOut = new THREE.Color(0xd6e6f6);
+  // Tris-Budget v1.0.6: nur jede 3. Strassenprobe (gleiches Randbild, ~1/3 der Tris).
+  const snowStride = 3;
+  const sampleIdx: number[] = [];
+  for (let i = 0; i < n; i += snowStride) sampleIdx.push(i);
+  if (!closed && sampleIdx[sampleIdx.length - 1] !== n - 1) sampleIdx.push(n - 1);
+  const m = sampleIdx.length;
+  const segs = closed ? m : m - 1;
+  for (const side of [-1, 1]) {
+    const base = pos.length / 3;
+    for (let j = 0; j < m; j++) {
+      const p = road[sampleIdx[j]];
+      const wob = 0.18 * Math.sin(p.s * 0.21 + side) + 0.10 * Math.sin(p.s * 0.57);
+      pos.push(p.x + p.nx * side * inner, p.y + 0.055, p.z + p.nz * side * inner);
+      pos.push(p.x + p.nx * side * (outer + wob), p.y + crest, p.z + p.nz * side * (outer + wob));
+      col.push(cIn.r, cIn.g, cIn.b, cOut.r, cOut.g, cOut.b);
+      uv.push(0, p.s * 0.2, 1, p.s * 0.2);
+    }
+    for (let i = 0; i < segs; i++) {
+      const a = base + i * 2;
+      const b = base + ((i + 1) % m) * 2;
+      if (side > 0) idx.push(a, a + 1, b, a + 1, b + 1, b);
+      else idx.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    name: "RoadsideSnowCover_Powder",
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.94,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = "RoadsideSnowCover";
+  mesh.receiveShadow = true;
+  world.group.add(mesh);
+  return mesh;
 }

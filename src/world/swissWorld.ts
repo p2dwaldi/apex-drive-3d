@@ -986,7 +986,7 @@ float roadPuddleMask(vec2 xz, float wet){
     const spruceGlbList = spruces
       .map((sp) => ({ sp, d: ridx.nearest(sp.x, sp.z).d }))
       .sort((a, b) => a.d - b.d)
-      .slice(0, 8)
+      .slice(0, 5)
       .map((e) => e.sp);
     // Sichtbare Fichten-Gruppen links und rechts vor dem Start (Landstrasse), damit die Wiese nicht leer wirkt.
     {

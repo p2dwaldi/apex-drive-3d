@@ -42,21 +42,28 @@ export class SpringArmCamera {
 
   setMode(m: CamMode) { this.mode = m; this.initialized = false; }
 
+  reset() { this.initialized = false; this.vel.set(0, 0, 0); this.lookVel.set(0, 0, 0); }
+
   get isCockpit() { return this.mode === "Cockpit"; }
 
   private spring(cur: THREE.Vector3, vel: THREE.Vector3, target: THREE.Vector3, omega: number, dt: number) {
     const x = this.tA.copy(cur).sub(target);
     const tmp = this.tB.copy(vel).addScaledVector(x, omega).multiplyScalar(dt);
     const e = Math.exp(-omega * dt);
+    vel.addScaledVector(tmp, -omega).multiplyScalar(e);
     cur.copy(target).addScaledVector(x.add(tmp), e);
-    vel.addScaledVector(x, omega).multiplyScalar(e);
   }
 
   update(dt: number, carPos: THREE.Vector3, heading: number, speedKmh: number, driftAngleDeg: number, groundAt: (x: number, z: number) => number, _time: number,
     bodyPitch = 0, bodyRoll = 0, cockpitX = 0.34, cockpitY = 0.98, cockpitZ = -0.30, cockpitLookY = 0.62, hoodY = 1.10, hoodZ = 0.88, chaseDistScale = 1.0,
     fppOpts?: { isBike?: boolean; slopePitch?: number; suspDip?: number; dirtVib?: number }) {
     const cam = this.camera;
-    const sp = Math.min(1, speedKmh / 240);
+    const safeDt = Number.isFinite(dt) ? Math.max(0.0001, Math.min(dt, 0.1)) : 1 / 60;
+    dt = safeDt;
+    if (!Number.isFinite(carPos.x) || !Number.isFinite(carPos.y) || !Number.isFinite(carPos.z)) return;
+    if (!Number.isFinite(heading)) heading = 0;
+    const sp = Math.min(1, (Number.isFinite(speedKmh) ? speedKmh : 0) / 240);
+    if (!Number.isFinite(driftAngleDeg)) driftAngleDeg = 0;
     const fx = Math.sin(heading), fz = Math.cos(heading);
     const rx = Math.cos(heading), rz = -Math.sin(heading);
 
@@ -120,7 +127,8 @@ export class SpringArmCamera {
       const dist = (far ? 10.5 + sp * 1.6 : 5.6 + sp * 0.9) * chaseDistScale;
       const height = (far ? 3.9 + sp * 0.3 : 1.75 + sp * 0.15) * (chaseDistScale < 0.9 ? 0.86 : 1.0);
       const target = this.tgt.set(carPos.x - Math.sin(h) * dist, carPos.y + height, carPos.z - Math.cos(h) * dist);
-      const gy = groundAt(target.x, target.z) + 0.8;
+      const rawGy = groundAt(target.x, target.z);
+      const gy = (Number.isFinite(rawGy) ? rawGy : carPos.y) + 0.8;
       if (target.y < gy) target.y = gy;
       const lookAhead = far ? 7.0 : 5.0;
       const lookT = this.lk.set(carPos.x + fx * lookAhead, carPos.y + (far ? 1.1 : 0.8), carPos.z + fz * lookAhead);
@@ -129,11 +137,15 @@ export class SpringArmCamera {
       }
       this.spring(this.pos, this.vel, target, far ? 5.5 : 8.5, dt);
       this.spring(this.look, this.lookVel, lookT, 10, dt);
+      if (!Number.isFinite(this.pos.x) || !Number.isFinite(this.pos.y) || !Number.isFinite(this.pos.z) || !Number.isFinite(this.look.x) || !Number.isFinite(this.look.y) || !Number.isFinite(this.look.z)) {
+        this.pos.copy(target); this.look.copy(lookT); this.vel.set(0, 0, 0); this.lookVel.set(0, 0, 0);
+      }
       cam.position.copy(this.pos);
       cam.lookAt(this.look);
       const fovT = far ? 56 + sp * 12 : 60 + sp * 16;
       this.fov += (fovT - this.fov) * Math.min(1, dt * 3);
     }
+    if (!Number.isFinite(this.fov) || this.fov < 25 || this.fov > 110) this.fov = 60;
     if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
   }
 }

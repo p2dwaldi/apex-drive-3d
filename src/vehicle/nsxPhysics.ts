@@ -69,7 +69,11 @@ export class NsxPhysics {
   forward(out: THREE.Vector3) { return out.set(Math.sin(this.heading), 0, Math.cos(this.heading)); }
 
   update(dt: number, inp: DriveInput) {
-    dt = Math.min(dt, 1 / 30);
+    dt = Number.isFinite(dt) ? Math.max(0.0001, Math.min(dt, 1 / 30)) : 1 / 60;
+    if (!Number.isFinite(this.nitrousMul) || this.nitrousMul <= 0) this.nitrousMul = 1;
+    if (!Number.isFinite(this.pos.x) || !Number.isFinite(this.pos.y) || !Number.isFinite(this.pos.z) || !Number.isFinite(this.heading)) {
+      this.place(this.world.spawn.landstrasse, this.world.spawn.heading.landstrasse);
+    }
     let fwdX = Math.sin(this.heading), fwdZ = Math.cos(this.heading);
     let rgtX = Math.cos(this.heading), rgtZ = -Math.sin(this.heading);
     let u = this.vx * fwdX + this.vz * fwdZ;
@@ -214,7 +218,8 @@ export class NsxPhysics {
     // Boden + Downhill-Schwerkraft, Kicker-Spruenge & 2-Rad-Federungs-Dip (Cross-Toeff vs E-Scooter)
     const hintFn = (this.world as unknown as { heightAtWithHint?: (x: number, z: number, curY: number) => number }).heightAtWithHint;
     const kickerFn = (this.world as unknown as { kickerImpulseAt?: (x: number, z: number) => number }).kickerImpulseAt;
-    const gy = hintFn ? hintFn(this.pos.x, this.pos.z, this.pos.y) : this.world.heightAt(this.pos.x, this.pos.z);
+    const rawGy = hintFn ? hintFn(this.pos.x, this.pos.z, this.pos.y) : this.world.heightAt(this.pos.x, this.pos.z);
+    const gy = Number.isFinite(rawGy) ? rawGy : this.pos.y;
     const ahead = this.world.heightAt(this.pos.x + fwdX * 1.3, this.pos.z + fwdZ * 1.3);
     const behind = this.world.heightAt(this.pos.x - fwdX * 1.3, this.pos.z - fwdZ * 1.3);
     const slopePitch = Math.atan2(behind - ahead, 2.6);

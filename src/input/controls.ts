@@ -102,12 +102,12 @@ export class Controls {
       if (!gp || !gp.connected) continue;
       connected = true;
       const b = gp.buttons;
-      const val = (i: number) => (b[i] ? (typeof b[i].value === "number" ? b[i].value : b[i].pressed ? 1 : 0) : 0);
+      const val = (i: number) => { const v = b[i] ? (typeof b[i].value === "number" ? b[i].value : b[i].pressed ? 1 : 0) : 0; return Number.isFinite(v) ? v : 0; };
       const rt = val(7), lt = val(6);
       if (rt > 0.03) throttle = Math.max(throttle, rt);
       if (lt > 0.03) brake = Math.max(brake, lt);
-      const ax = gp.axes[0] ?? 0;
-      const ay = gp.axes[1] ?? 0;
+      const ax = Number.isFinite(gp.axes[0]) ? gp.axes[0] : 0;
+      const ay = Number.isFinite(gp.axes[1]) ? gp.axes[1] : 0;
       if (Math.abs(ax) > 0.12) steer = Math.sign(ax) * (Math.abs(ax) - 0.12) / 0.88;
       if (b[0]?.pressed || b[1]?.pressed) handbrake = true;
       if (b[2]?.pressed || b[4]?.pressed) nitrous = true;

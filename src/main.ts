@@ -24,7 +24,7 @@ import { buildDriverFigure } from "./vehicle/driverFigure";
 import { loadRallyKitAssets, applyRallyMode, RallyMode } from "./vehicle/rallyKit";
 import { NsxPhysics } from "./vehicle/nsxPhysics";
 import { NsxVfx } from "./vehicle/nsxVfx";
-import { VehicleVfxAndAnim, type VfxSurface } from "./vehicle/vehicleVfxAndAnim";
+import { VehicleVfxAndAnim, ensureRoadsideSnowCover, type VfxSurface } from "./vehicle/vehicleVfxAndAnim";
 import { VtecAudio, EngineAudioMode, AmbienceKind } from "./audio/vtecAudio";
 import { SpringArmCamera, CamMode, getCamLabel } from "./camera/springArmCamera";
 import { PostPipeline, Mood, MOODS, WorldKind } from "./render/postPipeline";
@@ -518,6 +518,10 @@ async function boot() {
     vehicleVfx.dispose();
     vehicleVfx = new VehicleVfxAndAnim({ vehicleRoot: rig.root, exhaustOffsets: exhaustLocal(rig) });
     scene.add(vehicleVfx.group);
+    {
+      const k = WORLD_IDS[worldIdx];
+      vehicleVfx.setSnowBiome(k === "arctic" || k === "stage_alpine_grand_tour");
+    }
     rememberBodyY(rig);
   };
   const audio = new VtecAudio();
@@ -625,6 +629,7 @@ async function boot() {
   };
   const teleport = (name: "landstrasse" | "doerfli" | "aussicht") => {
     phys.place(activeWorld.spawn[name], activeWorld.spawn.heading[name]);
+    spring.reset();
   };
 
   const TWO_WHEEL_INDICES = [4, 5]; // MX 450 Enduro & V-Twin 1800 Cruiser (existing Motorcycles only!)
@@ -661,6 +666,11 @@ async function boot() {
     activeWorld.group.visible = true;
     phys.world = activeWorld;
     vfx.setWorld(activeWorld.heightAt);
+    {
+      const k = WORLD_IDS[worldIdx];
+      vehicleVfx.setSnowBiome(k === "arctic" || k === "stage_alpine_grand_tour");
+      ensureRoadsideSnowCover(activeWorld, k);
+    }
     const allowedForWorld = getAllowedCarIndices(worldIdx);
     if (!allowedForWorld.includes(carIdx)) {
       switchCar(allowedForWorld[0], false);
@@ -755,21 +765,32 @@ async function boot() {
     setPaint: (i) => { applyPaint(i); },
     onStartDrive: (sel) => {
       trackMode = sel.trackMode;
-      if (sel.worldIdx !== worldIdx) void switchWorld(sel.worldIdx, false);
       spring.showcaseLateralOffset = 0;
       if (spring.mode === "Showcase") spring.setMode("Verfolger Nah");
-      positionStartGate();
-      if (isStageWorld(WORLD_IDS[worldIdx])) {
-        teleport("landstrasse");
-        startActiveStage(false);
+      camera.aspect = Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight);
+      camera.updateProjectionMatrix();
+      post.resize();
+      const finishStart = () => {
+        positionStartGate();
+        if (isStageWorld(WORLD_IDS[worldIdx])) {
+          teleport("landstrasse");
+          startActiveStage(false);
+        } else {
+          stageRace.stop();
+          hud.banner(trackMode === "endless" ? "ENDLOS-MODUS · GUTE FAHRT" : "RUNDSTRECKE · AUF DIE PLAETZE");
+        }
+      };
+      if (sel.worldIdx !== worldIdx) {
+        void switchWorld(sel.worldIdx, false).then(finishStart);
       } else {
-        stageRace.stop();
-        hud.banner(trackMode === "endless" ? "ENDLOS-MODUS · GUTE FAHRT" : "RUNDSTRECKE · AUF DIE PLAETZE");
+        finishStart();
       }
     },
     onVolumeChange: (vol01) => { audio.setMasterVolume(vol01); },
     onGraphicsChange: (preset) => {
-      const dprCap = preset === "high" ? 2 : preset === "balanced" ? 1.5 : 1.0;
+      const dprCap = post.isAndroidWebView
+        ? (preset === "high" ? 1.5 : preset === "balanced" ? 1.25 : 1.0)
+        : (preset === "high" ? 2.0 : preset === "balanced" ? 1.5 : 1.0);
       post.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
       post.resize();
     },
@@ -824,7 +845,7 @@ async function boot() {
 
   function frame() {
     requestAnimationFrame(frame);
-    const nowT = performance.now(); const dt = Math.min((nowT - lastT) / 1000, 0.5); lastT = nowT;
+    const nowT = performance.now(); const dt = Math.max(0.0001, Math.min((nowT - lastT) / 1000, 0.1)); lastT = nowT;
     time += dt;
     const anyMenuOpen = startMenu.open || hud.anyMenuOpen;
     const inp = controls.poll(anyMenuOpen);
@@ -961,7 +982,7 @@ async function boot() {
       post.def.headlights;
     const vfxSurface: VfxSurface =
       kind === "endless_tokyo" || kind === "endless_street" ? "rain" :
-      kind === "arctic" ? "snow" :
+      kind === "arctic" || kind === "stage_alpine_grand_tour" ? "snow" :
       kind === "desert" ? "dirt" :
       kind === "endless_enduro" ? "gravel" :
       wetness > 0.62 ? "wet" :
@@ -1021,6 +1042,7 @@ async function boot() {
       camera.updateProjectionMatrix();
     }
     post.updateRain(dt, camera.position);
+    post.setMotionBlur(phys.kmh, vehicleVfx.nitrous.active, startMenu.open);
 
     if (phys.backfire > 0 && time - lastBackfire > 0.2) { audio.pop(); lastBackfire = time; }
     const driftAmt = phys.drifting ? Math.min(1, Math.abs(phys.driftAngle) / 25) : 0;
@@ -1161,7 +1183,7 @@ async function boot() {
       roadPoint: (frac: number) => { const p = activeWorld.road[Math.floor(frac * activeWorld.road.length) % activeWorld.road.length]; return { x: p.x, z: p.z, h: Math.atan2(p.tx, p.tz) }; },
     };
     (window as unknown as { __NSX_QA__: typeof qaApi }).__NSX_QA__ = qaApi;
-    (window as unknown as { __DBG__: unknown }).__DBG__ = { scene, get rig() { return activeRig; }, camera, get world() { return activeWorld; }, phys };
+    (window as unknown as { __DBG__: unknown }).__DBG__ = { scene, get rig() { return activeRig; }, camera, get world() { return activeWorld; }, phys, post, get vehicleVfx() { return vehicleVfx; } };
   }
 
   loading.remove();

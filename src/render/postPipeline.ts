@@ -88,6 +88,12 @@ const GradeShader = {
     uContrast: { value: 1 },
     uVignette: { value: 0.24 },
     uSharpen: { value: 0.14 },
+    // v1.0.6 Astrocade-Layer 1: Speed-Radial-Motion-Blur (0 = gestochen scharf)
+    uMotionBlur: { value: 0 },
+    // v1.0.6 Astrocade-Layer 2: Split-Tone (warme Highlights / kuehle Schatten)
+    uWarmHi: { value: new THREE.Vector3(1.045, 1.012, 0.955) },
+    uCoolSh: { value: new THREE.Vector3(0.945, 0.975, 1.055) },
+    uSplit: { value: 0.62 },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
@@ -98,10 +104,27 @@ const GradeShader = {
     uniform float uContrast;
     uniform float uVignette;
     uniform float uSharpen;
+    uniform float uMotionBlur;
+    uniform vec3 uWarmHi;
+    uniform vec3 uCoolSh;
+    uniform float uSplit;
     varying vec2 vUv;
     void main(){
       vec2 px = 1.0 / max(uResolution, vec2(1.0));
       vec4 c = texture2D(tDiffuse, vUv);
+      // 5-Tap Radial Motion Blur, zu den Bildraendern hin gewichtet (Zentrum/Auto bleibt scharf)
+      if (uMotionBlur > 0.0005) {
+        vec2 fromC = vUv - 0.5;
+        float distC = length(fromC * vec2(1.0, 0.82));
+        float edgeW = smoothstep(0.14, 0.66, distC);
+        vec2 rad = fromC * (uMotionBlur * edgeW);
+        vec3 acc = c.rgb * 1.6;
+        acc += texture2D(tDiffuse, clamp(vUv - rad * 0.30, vec2(0.0), vec2(1.0))).rgb * 1.3;
+        acc += texture2D(tDiffuse, clamp(vUv - rad * 0.58, vec2(0.0), vec2(1.0))).rgb;
+        acc += texture2D(tDiffuse, clamp(vUv - rad * 0.82, vec2(0.0), vec2(1.0))).rgb * 0.8;
+        acc += texture2D(tDiffuse, clamp(vUv - rad * 1.00, vec2(0.0), vec2(1.0))).rgb * 0.6;
+        c.rgb = acc / 5.3;
+      }
       vec3 blur = (
         texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb +
         texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb +
@@ -118,7 +141,17 @@ const GradeShader = {
       col = (col - 0.5) * uContrast + 0.5;
       vec2 d = vUv - 0.5;
       col *= 1.0 - uVignette * dot(d, d) * 1.5;
-      gl_FragColor = vec4(max(col, 0.0), c.a);
+      // Kinematisches Split-Tone Color Grading (multiplikativ, erhaelt Luminanz-Struktur)
+      float lg = dot(clamp(col, 0.0, 1.0), vec3(0.2126, 0.7152, 0.0722));
+      float hiW = smoothstep(0.55, 0.90, lg);
+      float shW = 1.0 - smoothstep(0.05, 0.40, lg);
+      col *= mix(vec3(1.0), uWarmHi, hiW * uSplit);
+      col *= mix(vec3(1.0), uCoolSh, shW * uSplit);
+      // Highlight-Shoulder gegen Whiteout + sanfter Schatten-Boden gegen abgesoffenes Schwarz
+      vec3 over = max(col - vec3(0.93), vec3(0.0));
+      col -= over * over * 1.6;
+      col = max(col, vec3(0.006)) + max(vec3(0.022) - col, vec3(0.0)) * 0.35;
+      gl_FragColor = vec4(min(col, vec3(0.985)), c.a);
     }`,
 };
 
@@ -190,10 +223,13 @@ function buildVolumetricSunbeams(): { mesh: THREE.Mesh; uniforms: { uColor: { va
 
 export class PostPipeline {
   renderer: THREE.WebGLRenderer;
-  composer: EffectComposer;
+  composer: EffectComposer | null = null;
   directRender = false;
+  isAndroidWebView = false;
   bloom: UnrealBloomPass;
   grade: ShaderPass;
+  /** Aktuelle Motion-Blur-Staerke (0 im Stand, <= 120 km/h und im Startmenue). */
+  motionBlur = 0;
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
   mood: Mood = "Alpentag";
@@ -221,6 +257,7 @@ export class PostPipeline {
     const ua = navigator.userAgent || "";
     const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
     const isAndroidWebView = /Android|Capacitor/i.test(ua) || !!cap?.isNativePlatform?.();
+    this.isAndroidWebView = isAndroidWebView;
     const renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -257,23 +294,32 @@ export class PostPipeline {
     canvas.addEventListener("webglcontextrestored", () => {
       renderer.setClearColor(0x1a2230, 1);
       this.resize();
+      void this.setWorld(this.world, this.worldKind);
     });
 
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-    const rt = new THREE.WebGLRenderTarget(size.x, size.y, {
-      samples: this.directRender ? 0 : 4,
-      type: this.directRender ? THREE.UnsignedByteType : THREE.HalfFloatType,
-    });
-    this.composer = new EffectComposer(renderer, rt);
-    this.composer.setPixelRatio(renderer.getPixelRatio());
-    this.composer.setSize(window.innerWidth, window.innerHeight);
-    this.composer.addPass(new RenderPass(scene, camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.32, 1.28);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
-    this.grade = new ShaderPass(GradeShader);
-    this.grade.uniforms.uResolution.value.set(size.x, size.y);
-    this.composer.addPass(this.grade);
+    if (this.directRender) {
+      // Android WebView / Adreno: skip EffectComposer & UnrealBloomPass FBO allocations completely (saves VRAM & prevents blackscreen!)
+      this.composer = null;
+      this.bloom = { threshold: 1.28, strength: 0.16, radius: 0.32 } as unknown as UnrealBloomPass;
+      this.grade = { uniforms: THREE.UniformsUtils.clone(GradeShader.uniforms) } as unknown as ShaderPass;
+      this.grade.uniforms.uResolution.value.set(Math.max(1, size.x), Math.max(1, size.y));
+    } else {
+      const rt = new THREE.WebGLRenderTarget(Math.max(1, size.x), Math.max(1, size.y), {
+        samples: 4,
+        type: THREE.HalfFloatType,
+      });
+      this.composer = new EffectComposer(renderer, rt);
+      this.composer.setPixelRatio(renderer.getPixelRatio());
+      this.composer.setSize(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight));
+      this.composer.addPass(new RenderPass(scene, camera));
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(Math.max(1, window.innerWidth), Math.max(1, window.innerHeight)), 0.16, 0.32, 1.28);
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OutputPass());
+      this.grade = new ShaderPass(GradeShader);
+      this.grade.uniforms.uResolution.value.set(Math.max(1, size.x), Math.max(1, size.y));
+      this.composer.addPass(this.grade);
+    }
 
     this.sun = new THREE.DirectionalLight(0xffffff, 3);
     this.sun.castShadow = true;
@@ -365,11 +411,12 @@ export class PostPipeline {
   }
 
   resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
     this.renderer.setSize(w, h);
-    this.composer.setSize(w, h);
+    if (this.composer) this.composer.setSize(w, h);
     const sz = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    this.grade.uniforms.uResolution.value.set(sz.x, sz.y);
+    this.grade.uniforms.uResolution.value.set(Math.max(1, sz.x), Math.max(1, sz.y));
   }
 
   private configureAtmosphere(kind: WorldKind) {
@@ -483,6 +530,7 @@ export class PostPipeline {
   async setWorld(world: WorldRefs, kind: WorldKind) {
     this.world = world;
     this.worldKind = kind;
+    this.applySplitTone(kind);
     this.worldSunDir = null;
     const biomeWorld = world as WorldRefs & {
       applyBiomeEnvironment?: (renderer: THREE.WebGLRenderer, scene: THREE.Scene) => Promise<THREE.Texture | null>;
@@ -986,10 +1034,49 @@ export class PostPipeline {
     (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
 
+  /** v1.0.6: Speed-abhaengiger Radial-Blur. 0 bei <= 120 km/h oder offenem Startmenue. */
+  setMotionBlur(speedKmh: number, nitroActive: boolean, menuOpen: boolean) {
+    const spd = Math.abs(Number.isFinite(speedKmh) ? speedKmh : 0);
+    let mb = 0;
+    if (!menuOpen && spd > 120) {
+      const t = Math.min(1, (spd - 120) / 180);
+      const sm = t * t * (3 - 2 * t);
+      mb = 0.07 + sm * 0.15;
+      if (nitroActive) mb = Math.min(0.30, mb * 1.3 + 0.03);
+    }
+    this.motionBlur = mb;
+    this.grade.uniforms.uMotionBlur.value = mb;
+  }
+
+  /** v1.0.6: Split-Tone pro Biom dezent kalibriert. */
+  applySplitTone(kind: WorldKind) {
+    const gu = this.grade.uniforms;
+    let warm: [number, number, number] = [1.045, 1.012, 0.955];
+    let cool: [number, number, number] = [0.945, 0.975, 1.055];
+    let split = 0.62;
+    if (kind === "arctic" || kind === "stage_alpine_grand_tour" || kind === "stage_nordkapp_fjord") {
+      warm = [1.03, 1.008, 0.975]; cool = [0.93, 0.968, 1.07]; split = 0.66;
+    } else if (kind === "cosmic" || kind === "astralis" || kind === "endless_tokyo" || kind === "endless_street") {
+      warm = [1.05, 1.008, 0.95]; cool = [0.935, 0.965, 1.075]; split = 0.68;
+    } else if (kind === "desert" || kind === "endless_hw_volcano") {
+      warm = [1.055, 1.015, 0.945]; cool = [0.955, 0.978, 1.045]; split = 0.58;
+    } else if (kind === "swiss") {
+      warm = [1.05, 1.014, 0.95]; cool = [0.945, 0.978, 1.05]; split = 0.62;
+    }
+    gu.uWarmHi.value.set(warm[0], warm[1], warm[2]);
+    gu.uCoolSh.value.set(cool[0], cool[1], cool[2]);
+    gu.uSplit.value = split;
+  }
+
   render() {
     this.renderer.info.reset();
-    if (this.directRender) {
+    if (this.directRender || !this.composer) {
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
       this.renderer.setRenderTarget(null);
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, w, h);
+      this.renderer.autoClear = true;
       this.renderer.render(this.scene, this.camera);
       return;
     }
